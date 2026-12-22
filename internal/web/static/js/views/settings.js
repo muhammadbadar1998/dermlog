@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { el, clear, toast, confirmDialog, applyTheme } from '../dom.js';
+import { applySceneryPref, getMoonPhaseInfo } from '../scenery.js';
 
 export async function renderSettingsView(container, { user, onLoggedOut }) {
   container.appendChild(el('div', { class: 'page-header' },
@@ -65,6 +66,17 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
     }
   }, 'Restore');
 
+  const sceneryEnabled = localStorage.getItem('dermlog-scenery') !== 'off';
+  const moonInfo = getMoonPhaseInfo(new Date());
+  const sceneryBtn = el('button', {
+    type: 'button', class: 'btn btn-sm',
+    onclick: () => {
+      const next = document.documentElement.getAttribute('data-scenery') === 'off';
+      applySceneryPref(next);
+      sceneryBtn.textContent = next ? 'Turn Off' : 'Turn On';
+    }
+  }, sceneryEnabled ? 'Turn Off' : 'Turn On');
+
   const appearanceCard = el('div', { class: 'card stack' },
     el('div', { class: 'row-between' },
       el('div', {},
@@ -72,6 +84,14 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
         el('div', { class: 'card-muted' }, 'Light mode is the default. Your choice syncs across devices.')
       ),
       themeBtn
+    ),
+    el('hr', { class: 'divider', style: { margin: '4px 0' } }),
+    el('div', { class: 'row-between' },
+      el('div', {},
+        el('div', { style: { fontWeight: '700' } }, 'Scenic Background'),
+        el('div', { class: 'card-muted' }, `Woodland sky, deer, and tonight’s moon (${moonInfo.name}).`)
+      ),
+      sceneryBtn
     ),
     el('hr', { class: 'divider', style: { margin: '4px 0' } }),
     el('div', { class: 'row-between' },

@@ -53,9 +53,7 @@ html, body {
   margin: 0;
   padding: 0;
   background-color: var(--bg);
-  background-image:
-    radial-gradient(ellipse 75% 45% at 0% 0%, rgba(232, 132, 90, 0.07), transparent 60%),
-    radial-gradient(ellipse 65% 45% at 100% 0%, rgba(43, 138, 120, 0.08), transparent 60%);
+  background-image: linear-gradient(180deg, #cbe6f7 0%, #e4f2f9 34%, #f7f3eb 74%, #f3ece0 100%);
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--font);
@@ -67,9 +65,10 @@ html, body {
   overflow-x: clip;
 }
 [data-theme="dark"] body {
-  background-image:
-    radial-gradient(ellipse 70% 45% at 0% 0%, rgba(240, 154, 117, 0.06), transparent 60%),
-    radial-gradient(ellipse 65% 45% at 100% 0%, rgba(82, 184, 164, 0.07), transparent 60%);
+  background-image: linear-gradient(180deg, #0c1020 0%, #14192b 48%, #181c2b 100%);
+}
+[data-scenery="off"] body {
+  background-image: none;
 }
 
 button, input, textarea, select {
@@ -87,10 +86,137 @@ a { color: var(--primary); }
 
 /* App shell */
 .shell {
+  position: relative;
+  z-index: 1;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow-x: clip;
+}
+
+/* Storybook scenic background (Day/Night sky, live moon, forest & deer) */
+.scenery-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+}
+[data-scenery="off"] .scenery-layer { display: none; }
+
+@media (min-width: 768px) {
+  .scenery-layer { left: var(--sidebar-w); }
+}
+
+.scenery-night, .scenery-day {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.45s ease;
+}
+:root .scenery-day { opacity: 1; }
+:root .scenery-night { opacity: 0; }
+:root .scenery-night * { animation-play-state: paused !important; }
+
+[data-theme="dark"] .scenery-day { opacity: 0; }
+[data-theme="dark"] .scenery-night { opacity: 1; }
+[data-theme="dark"] .scenery-day * { animation-play-state: paused !important; }
+[data-theme="dark"] .scenery-night * { animation-play-state: running !important; }
+
+.scenery-moon {
+  position: absolute;
+  top: 18px;
+  left: 22px;
+  width: 96px;
+  height: 96px;
+}
+.scenery-sun {
+  position: absolute;
+  top: 14px;
+  right: 24px;
+  width: 112px;
+  height: 112px;
+}
+.scenery-stars {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 520px;
+}
+.scenery-clouds {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 420px;
+}
+.scenery-forest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 228px;
+}
+
+/* GPU-only subtle ambient motion (opacity & transform only) */
+.star-a { animation: starTwinkle 4.4s ease-in-out infinite; }
+.star-b { animation: starTwinkle 6.1s ease-in-out 1.4s infinite; }
+.star-c { animation: starTwinkle 5.2s ease-in-out 2.8s infinite; }
+.cloud-drift-slow { animation: cloudDrift 58s ease-in-out infinite; }
+.cloud-drift-alt { animation: cloudDrift 72s ease-in-out infinite reverse; }
+.sun-pulse { transform-box: fill-box; transform-origin: center; animation: sunPulse 7s ease-in-out infinite; }
+.deer-sleeping { transform-box: fill-box; transform-origin: center bottom; animation: deerBreathe 5.6s ease-in-out infinite; }
+.deer-graze-head { transform-box: fill-box; transform-origin: 12% 16%; animation: deerGraze 6.8s ease-in-out infinite; }
+
+@keyframes starTwinkle {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@keyframes cloudDrift {
+  0%, 100% { transform: translateX(0px); }
+  50% { transform: translateX(14px); }
+}
+@keyframes sunPulse {
+  0%, 100% { transform: scale(1); opacity: 0.88; }
+  50% { transform: scale(1.04); opacity: 1; }
+}
+@keyframes deerBreathe {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.022); }
+}
+@keyframes deerGraze {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(2.4deg); }
+}
+
+@media (max-width: 767px) {
+  .scenery-moon {
+    top: calc(4px + env(safe-area-inset-top));
+    left: 6px;
+    width: 56px;
+    height: 56px;
+    opacity: 0.88;
+  }
+  .scenery-sun {
+    top: calc(2px + env(safe-area-inset-top));
+    right: 6px;
+    width: 64px;
+    height: 64px;
+    opacity: 0.88;
+  }
+  .scenery-clouds { opacity: 0.55; }
+  .scenery-stars { opacity: 0.72; }
+  .scenery-forest {
+    bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) - 10px);
+    height: 92px;
+    opacity: 0.85;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scenery-layer * { animation: none !important; }
 }
 
 .main-area {
@@ -156,6 +282,9 @@ a { color: var(--primary); }
   }
   .bottom-nav { display: none; }
   .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     display: flex;
     flex-direction: column;
     width: var(--sidebar-w);
@@ -163,8 +292,6 @@ a { color: var(--primary); }
     background: var(--surface);
     border-right: 1px solid var(--border);
     padding: 22px 14px;
-    position: sticky;
-    top: 0;
     height: 100vh;
     gap: 6px;
   }
@@ -1327,7 +1454,7 @@ details.card-details > .details-body {
 }
 
 @media print {
-  .sidebar, .bottom-nav, .no-print, .toast-container, .modal-root {
+  .sidebar, .bottom-nav, .no-print, .toast-container, .modal-root, .scenery-layer {
     display: none !important;
   }
   body, .shell, .main-area {

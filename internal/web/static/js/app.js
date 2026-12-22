@@ -7,6 +7,7 @@ import { renderReportView } from './views/report.js';
 import { renderSituationsView } from './views/situations.js';
 import { renderExploreView } from './views/explore.js';
 import { renderSettingsView } from './views/settings.js';
+import { mountScenery, applySceneryPref } from './scenery.js';
 
 const ICONS = {
   log: ['M12 20h9', 'M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z'],
@@ -31,8 +32,10 @@ const state = {
   pendingError: new URLSearchParams(window.location.search).get('error') || ''
 };
 
-// Apply saved theme immediately — always defaults to Light unless user explicitly chose Dark.
+// Apply saved theme & scenic background immediately — always defaults to Light unless user chose Dark.
 applyTheme(localStorage.getItem('dermlog-theme') === 'dark' ? 'dark' : 'light');
+applySceneryPref(localStorage.getItem('dermlog-scenery') !== 'off');
+mountScenery();
 
 const appRoot = document.getElementById('app');
 
