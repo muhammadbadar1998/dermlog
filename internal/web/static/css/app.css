@@ -1564,6 +1564,8 @@ details.card-details > .details-body {
     padding: calc(12px + env(safe-area-inset-top)) 12px calc(var(--nav-h) + env(safe-area-inset-bottom) + 44px);
   }
   .card { padding: 14px; }
+  .tabs { gap: 4px; }
+  .tab-btn { padding: 7px 6px; font-size: 12px; }
   details.card-details > summary { padding: 13px 14px; }
   details.card-details > .details-body { padding: 12px 14px 14px; }
   .page-title { font-size: 21px; }

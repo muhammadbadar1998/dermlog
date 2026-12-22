@@ -9,3 +9,4 @@ data/
 dermlog
 coverage.out
 *.tar.gz
+docs/

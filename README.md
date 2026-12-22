@@ -1,62 +1,158 @@
-# DermLog — Eczema Tracker
+<div align="center">
 
-A private, invite-only **100% Pure Go** eczema tracker that works seamlessly on mobile and desktop as an installable Progressive Web App (PWA). Zero Node.js, zero npm, zero CGO — compiles to a single binary with the entire frontend embedded via `go:embed`.
+<img src="internal/web/static/icons/icon.svg" alt="DermLog" width="68" height="68" />
 
-## Features
+# DermLog
 
-- **Hybrid daily logging:** Prominent free-text journal plus structured skin severity ratings (overall 1–10 + itch, redness, dryness), moisturizer counter & notes, sleep hours/quality, mood, medications, substances, and affected body areas.
-- **Multiple timestamped entries per day:** Log morning, afternoon, and evening check-ins with quick-pick chips based on your history.
-- **Photo uploads:** Attach JPEG/PNG/WebP photos (up to 10 MB, magic-byte validated) stored privately and served only to the authenticated owner.
-- **Custom situation switches:** Create toggles (e.g., *Alcohol*, *Dairy*, *Cold Shower*, *Wool Sweater*) with auto-match keywords.
-  - Flip switches inline on any historical entry card.
-  - Click **Scan Past Notes** to search old free-text entries and bulk-tag matches retroactively.
-- **Switchboard explorer & impact ranking:** Combine custom switches (`Any`/`ON`/`OFF`) with built-in filters (moisturizing count, sleep, medication, substance, body area, keyword), choose outcome lag (`Same Day`, `+1 Day`, `+2 Days`), and compare matched days vs. baseline with inline SVG timeline & comparison bar charts.
-- **Invite-only Google OAuth:** Secure OAuth2 + PKCE login restricted strictly to bootstrap `ADMIN_EMAILS`, admin email allowlist entries, or one-time invite links.
-- **Remote MCP Server for External AI Agents (`/mcp`):** Connect external agents (Gemini Connected Apps where enabled, Gemini CLI, Antigravity, Claude, ChatGPT) via built-in **OAuth 2.1** (PKCE + Dynamic Client Registration + Consent Screen) or revocable **Personal Bearer Tokens** in Settings. Agents can read your history/correlations and create/update entries on your behalf — automatically tagged **`Agent Filled`**.
-- **Data export:** Download all entries and custom switch states as **CSV** or **JSON** anytime.
-- **Dark mode & PWA install:** Install to iOS/Android home screens or desktop; service worker caches only the static shell (never private API responses).
+**A calm, privacy-first, 100% Pure Go eczema tracker built as an installable mobile & desktop PWA.**
 
-## Quick Start (Local Dev)
+Zero Node.js · Zero npm · Zero CGO · Single static binary · Built-in Remote MCP server · ~$0–$1/mo on Google Cloud Run
 
-Requires Go 1.26+ (no Node/Python/C compiler needed).
+</div>
+
+---
+
+DermLog turns daily eczema tracking from a chore into a gentle 10-second check-in—and gives you (and your dermatologist) real answers about flare waves, triggers, weather, air quality, sleep, medications, and routine experiments.
+
+## Light & Dark Mode (Live Lunar Phase & Woodland Scenery)
+
+Default warm botanical-linen **Light Mode** greets you with blue skies, drifting clouds, and a grazing deer; **Dark Mode** shifts to a cozy twilight forest with twinkling stars, a **live astronomical moon phase**, and a sleeping deer—all pure inline SVG with zero external assets (and toggleable anytime in Settings).
+
+| Light Mode (Default) | Dark Mode (Live Lunar Phase) |
+| :---: | :---: |
+| ![DermLog Light Mode](docs/screenshots/desktop-log-light.png) | ![DermLog Dark Mode](docs/screenshots/desktop-log-dark.png) |
+
+## Mobile-First PWA
+
+Designed for one-handed logging from bed or on the go—installs directly to your iOS/Android home screen or desktop.
+
+| Daily Log | Heatmap Calendar | Interactive Analytics |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/mobile-log.png" alt="Mobile Log View" width="260" /> | <img src="docs/screenshots/mobile-heatmap.png" alt="Mobile Heatmap Calendar" width="260" /> | <img src="docs/screenshots/mobile-data.png" alt="Mobile Data Scatter Chart" width="260" /> |
+
+---
+
+## Key Features
+
+### Low-Friction Daily Logging + Transparent Weather, AQI & Pollen
+- **Everything is optional:** Tap a colored **1–10 skin severity spectrum** (`1 = Clear / Perfect` → `10 = Severe Flare`), add quick free-text notes, and hit Save.
+- **Auto-suggested, dismissible chips (`×`):** Body areas, moisturizers, medications, substances, triggers, and **multi-select feelings** all support free-text entry, remember past values for 1-tap reuse, and let you hide typos or one-offs with `×` (plus **Undo** toast).
+- **Live Weather, Humidity, AQI & Pollen strip:** Uses free [Open-Meteo](https://open-meteo.com/) APIs (no API key required) with coordinates rounded to **~1 km**—never exact GPS. Right on the Log screen, DermLog shows you *why* location is asked and exactly which live conditions will be attached (and automatically skips live weather when backfilling older dates).
+- **Nighttime Itch Wake-Up:** Optional 1-tap `Yes — woke me up` / `No` toggle—one of the core clinical severity signals dermatologists ask about.
+- **Draft Auto-Save & Quick Fill:** Unfinished entries are saved per user locally so you can **Continue Draft** or **Erase** if you navigate back accidentally. Includes **Calm Day · Same Routine** and **Copy Last Routine** shortcuts.
+
+### Monthly Color Heatmap Calendar & Medication Streaks
+See flare waves at a glance across months instead of scrolling through isolated entries. Tap any logged day to filter your timeline, or tap any empty past day for a 1-tap **+ Log this day** backfill shortcut. Automatic **medication streaks & recency badges** (e.g., `Hydrocortisone · 3d streak`, `Dupixent · 11d ago`) appear quietly from your logged history with zero extra inputs.
+
+![History and Monthly Color Heatmap Calendar](docs/screenshots/desktop-history-heatmap.png)
+
+### Encrypted Skin Photo Compare
+Attach JPEG, PNG, or WebP photos (up to 10 MB, magic-byte validated). Before writing to disk or GCS, DermLog **strips EXIF/GPS metadata** and **encrypts bytes at rest with AES-256-GCM** bound to your user ID as AAD. Compare any two photos side-by-side filtered by body area with an automatic `X days apart · Skin A → B` pill.
+
+*(Note: Screenshot below uses synthetic gradient sample images generated by `cmd/seed` for demo purposes.)*
+
+![Side-by-Side Photo Compare](docs/screenshots/desktop-photo-compare.png)
+
+### Triggers, Impact Ranking & Routine Experiments
+- **Custom Triggers:** Create switches (e.g., *Dairy*, *Hot Shower*, *Stress*, *Alcohol*, *Humidifier*, *Cold Wind*) with auto-match keywords. Flip triggers inline on past entries, or click **Scan Past Notes** to search and bulk-tag old journal entries retroactively.
+- **Impact Ranking & Lag Windows:** Compare **Same Day**, **+1 Day**, and **+2 Days** outcomes so delayed reactions (like yesterday's dairy or poor sleep) actually surface.
+- **Routine Experiments:** Log multi-day changes (*"Fragrance-free laundry detergent"*, *"Bedroom humidifier"*, *"Vanicream trial"*) to automatically compare your average skin and itch scores **14 days before vs. 14 days after**—and plot them directly as vertical milestones on your Data charts.
+
+| Trigger Impact Ranking | Routine Experiments (14d Before vs. After) |
+| :---: | :---: |
+| ![Trigger Impact Ranking](docs/screenshots/desktop-triggers-ranking.png) | ![Routine Experiments](docs/screenshots/desktop-experiments.png) |
+
+### Play With My Data (Beta)
+Interactive data explorer built with pure inline SVG—no charting libraries needed. Pick quick presets or pivot any metric across **Line** (dual-axis overlay + experiment milestones), **Bar** (with overall baseline marker), **Scatter** (with OLS trend line & Pearson `r`), and **Pivot Table**, filtered by `30d` / `90d` / `All` and `Same Day` / `+1d` / `+2d` lag.
+
+| Dual-Axis Line Chart + Experiment Milestones | Scatter Plot + Trend Line & Correlation (`r`) |
+| :---: | :---: |
+| ![Skin and Sleep Dual-Axis Trend](docs/screenshots/desktop-data-line.png) | ![Sleep vs Skin Scatter Plot](docs/screenshots/desktop-data-scatter.png) |
+
+### Printable Dermatologist Visit Report
+Generate a clean, print-ready 1-page summary (30d / 90d / 6 months) combining average severity, flare waves, itch wake-up nights, timeline chart, medication usage & streaks, most affected body areas, same-day & next-day trigger correlations, routine experiments, and selected photos—ready to **Print / Save PDF**.
+
+![Dermatologist Visit Report](docs/screenshots/desktop-visit-report.png)
+
+### Remote MCP Server for AI Agents (`/mcp`)
+DermLog exposes a built-in **Remote MCP Server** at `/mcp` implementing Streamable HTTP JSON-RPC 2.0 plus full **OAuth 2.1 (PKCE + Dynamic Client Registration + Consent Screen)** and revocable **Personal Bearer Tokens**:
+- Connect compatible AI apps (e.g., Gemini Connected Apps where enabled, Claude, ChatGPT, Gemini CLI, Antigravity).
+- Read recent history, active triggers, routine changes, and impact rankings.
+- Log or update daily entries directly from chat—automatically tagged with a purple **`Agent Filled`** badge in your History so AI-written entries are always transparent and distinguishable from manual ones.
+- Revoke any connected app or token immediately under **Settings → Connected Agents (MCP)**.
+
+### Optional Fitbit / Google Health Auto-Sync
+Connect Google Health / Fitbit via incremental OAuth to pull **sleep duration & quality, resting heart rate, HRV, and menstrual cycle phase** into your daily log—with encrypted token storage (AES-256-GCM) and full manual entry fallback.
+
+---
+
+## Security & Privacy
+
+- **Multi-user isolated:** Every database query and photo lookup is strictly scoped to the authenticated `user_id`.
+- **Invite-only authentication:** Google OAuth 2.0 + PKCE restricted to bootstrap `ADMIN_EMAILS`, admin email allowlists, or single-use invite links (with account enable/disable controls).
+- **Encrypted photos & health tokens:** EXIF/GPS stripped on upload; stored encrypted at rest using **AES-256-GCM** with `user_id` bound as Additional Authenticated Data (AAD).
+- **Hardened HTTP defaults:** HttpOnly `SameSite=Lax` sessions, CSRF header validation, strict CSP, `Permissions-Policy: geolocation=(self)`, XSS-safe DOM builder (`textContent`), and `no-store` private API responses.
+- **Full data ownership:** Download all entries, triggers, and routine changes as **CSV** or **JSON** anytime.
+
+---
+
+## Quick Start (Local Development)
+
+Requires **Go 1.26+** (no Node.js, Python, or C compiler needed).
 
 ```bash
 cp .env.example .env
 ```
 
-For fast local testing **before** creating Google OAuth credentials, edit `.env`:
+For fast local testing without creating Google OAuth credentials yet, set these in `.env`:
 
 ```env
+PORT=8000
+BASE_URL=http://localhost:8000
+ADMIN_EMAILS=admin@localhost.test
 DEV_AUTH_ENABLED=true
-ADMIN_EMAILS=you@gmail.com
-BASE_URL=http://localhost:8080
+WEB_DIR=internal/web/static
 ```
 
-Then run:
+Start the server:
 
 ```bash
 make dev
 # or: go run ./cmd/server
 ```
 
-Open `http://localhost:8080`. The local dev login form uses the exact same invite-only authorization logic as Google OAuth, and refuses to activate unless `BASE_URL` is `http://localhost` or `http://127.0.0.1`.
+Want to explore the heatmap calendar, charts, photo compare, trigger rankings, and experiments with **60 days of realistic demo data**? Run the localhost-only seeder in another terminal:
+
+```bash
+make seed
+# or: go run ./cmd/seed --reset
+```
+
+This creates 54 entries across 3 flare waves (with 6 gap days for backfill testing), 6 triggers, 3 routine experiments, medication streaks, custom multi-select feelings, and 6 encrypted synthetic progression photos for `admin@localhost.test`. The seeder refuses to run unless `DEV_AUTH_ENABLED=true` and `BASE_URL` is `http://localhost` or `http://127.0.0.1`.
+
+Open `http://localhost:8000` and click the local Dev Sign-In button.
+
+---
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
 | `make dev` | Run server locally with `go run ./cmd/server` |
+| `make seed` | Populate 60 days of realistic local dev data (`--reset`) |
 | `make build` | Build static `CGO_ENABLED=0` binary (`./dermlog`) |
 | `make test` | Run `go vet ./...` and `go test -v -race ./...` |
 | `make docker-build` | Build container image |
 
+---
+
 ## Architecture
 
-- **Backend:** Go `net/http` (Go 1.22+ routing), `golang.org/x/oauth2`, `modernc.org/sqlite` (WAL mode, single-writer pool, foreign keys enabled).
-- **Frontend:** Vanilla ES modules + modern CSS + inline SVG charts, embedded directly into the Go binary (`internal/web/static/`). Set `WEB_DIR=internal/web/static` in `.env` to live-edit assets without restarting.
-- **Storage:** SQLite DB at `$DB_PATH` (defaults to `$DATA_DIR/dermlog.db`), photos at `$UPLOADS_DIR` (defaults to `$DATA_DIR/uploads/<user_id>/<id>.<ext>`), persistent session secret at `$DATA_DIR/.session_secret`.
-- **Managed cloud replication:** Optional **Litestream** (`LITESTREAM_GCS_BUCKET`) continuously replicates SQLite to Google Cloud Storage while photos mount directly from GCS on Cloud Run.
+- **Backend:** Go `net/http` (Go 1.22+ routing), `golang.org/x/oauth2`, `modernc.org/sqlite` (WAL mode, single-writer pool, foreign keys enabled, additive versioned migrations).
+- **Frontend:** Vanilla ES modules + modern CSS + pure inline SVG charts & scenery, embedded directly into the Go binary via `go:embed` (`internal/web/static/`). Set `WEB_DIR=internal/web/static` for live editing during local dev.
+- **Storage:** SQLite DB at `$DB_PATH` (`$DATA_DIR/dermlog.db`), encrypted photos at `$UPLOADS_DIR` (`$DATA_DIR/uploads/<user_id>/<id>.<ext>`), persistent session/encryption key at `$DATA_DIR/.session_secret`.
+- **Cloud replication:** Optional **Litestream** (`LITESTREAM_GCS_BUCKET`) continuously replicates SQLite to Google Cloud Storage while encrypted photos mount directly from GCS on Cloud Run.
 
 ## Deploying to Google Cloud (Zero Firewalls)
 
-See [deploy/gcp-deploy.md](deploy/gcp-deploy.md) for the managed **Cloud Run + Litestream + GCS** guide using `./deploy/cloudrun-deploy.sh` (free automatic HTTPS, zero VMs, zero firewalls, expected **~\$0–\$1/mo**), **Google Cloud Build CI/CD** ([cloudbuild.yaml](cloudbuild.yaml)) that never overwrites SQLite, and connecting external AI agents via `/mcp`. An optional self-hosted VM (`deploy/docker-compose.yml`) config is also documented there.
+See [deploy/gcp-deploy.md](deploy/gcp-deploy.md) for the managed **Cloud Run + Litestream + GCS** guide using `./deploy/cloudrun-deploy.sh` (automatic HTTPS, zero VMs, zero firewalls, typical cost **~$0–$1/mo**), **Google Cloud Build CI/CD** ([cloudbuild.yaml](cloudbuild.yaml)) that updates only the container image without touching SQLite, and connecting external AI agents via `/mcp`. An optional self-hosted VM (`deploy/docker-compose.yml`) config is also included.

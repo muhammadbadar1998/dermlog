@@ -95,7 +95,7 @@ Because it updates **only the container image**:
 
 1. Grant Cloud Build permission to update your Cloud Run service (one-time, in Cloud Shell):
    ```bash
-   PROJECT_ID="gen-lang-client-0005611542"
+   PROJECT_ID="your-gcp-project-id"
    PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
    BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
@@ -117,8 +117,8 @@ Because it updates **only the container image**:
 
 DermLog exposes a built-in **Remote MCP server** at `https://<your-cloud-run-url>/mcp` with full **OAuth 2.1 (PKCE + Dynamic Client Registration + Consent Screen)** and revocable **Personal Bearer Tokens**.
 
-- **Gemini Connected Apps / Claude / ChatGPT (OAuth 2.1):** Paste `https://dermlog-t4tcoxfi2a-uc.a.run.app/mcp` as a custom MCP app URL, sign in with Google (invite-only enforced), approve the consent screen, and the agent can read history/insights and log entries tagged **`Agent Filled`**. *(Note: Google rolls out Custom MCP apps gradually under `gemini.google.com` → Settings → Connected Apps.)*
-- **Gemini CLI / Antigravity / static MCP clients:** Open DermLog → **Settings → Connected Agents (MCP)** → create a **Personal Bearer Token**, and add the header `Authorization: Bearer dlm_...` to your MCP config for `https://dermlog-t4tcoxfi2a-uc.a.run.app/mcp`.
+- **Gemini Connected Apps / Claude / ChatGPT (OAuth 2.1):** Paste `https://<your-cloud-run-url>/mcp` as a custom MCP app URL, sign in with Google (invite-only enforced), approve the consent screen, and the agent can read history/insights and log entries tagged **`Agent Filled`**. *(Note: Google rolls out Custom MCP apps gradually under `gemini.google.com` → Settings → Connected Apps.)*
+- **Gemini CLI / Antigravity / static MCP clients:** Open DermLog → **Settings → Connected Agents (MCP)** → create a **Personal Bearer Token**, and add the header `Authorization: Bearer dlm_...` to your MCP config for `https://<your-cloud-run-url>/mcp`.
 - You can revoke any OAuth app or Bearer token immediately from **Settings → Connected Agents (MCP)**.
 
 ### Option B: Manual Redeploy
