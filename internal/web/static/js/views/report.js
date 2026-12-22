@@ -159,7 +159,7 @@ export async function renderReportView(container, { navigate }) {
                   el('tr', {},
                     el('td', {}, r.name),
                     el('td', {}, String(r.on_days)),
-                    el('td', { class: r.skin_delta > 0 ? 'delta-good' : (r.skin_delta < 0 ? 'delta-bad' : '') }, fmtDelta(r.skin_delta)),
+                    el('td', { class: r.skin_delta < 0 ? 'delta-good' : (r.skin_delta > 0 ? 'delta-bad' : '') }, fmtDelta(r.skin_delta)),
                     el('td', { class: r.itch_delta < 0 ? 'delta-good' : (r.itch_delta > 0 ? 'delta-bad' : '') }, fmtDelta(r.itch_delta))
                   )
                 )

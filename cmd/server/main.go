@@ -15,6 +15,7 @@ import (
 	"dermlog/internal/auth"
 	"dermlog/internal/config"
 	"dermlog/internal/db"
+	"dermlog/internal/health"
 	"dermlog/internal/photos"
 	"dermlog/internal/store"
 	"dermlog/internal/weather"
@@ -51,6 +52,7 @@ func main() {
 
 	oauthSvc := auth.NewOAuthService(cfg)
 	weatherClient := weather.NewClient("", "")
+	healthClient := health.NewClient("")
 
 	webFS, err := web.Assets(cfg.WebDir)
 	if err != nil {
@@ -59,7 +61,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler := api.NewServer(cfg, database, st, photoStore, oauthSvc, weatherClient, webFS)
+	handler := api.NewServer(cfg, database, st, photoStore, oauthSvc, weatherClient, healthClient, webFS)
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	srv := &http.Server{
 		Addr:              addr,

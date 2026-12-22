@@ -52,11 +52,11 @@ func TestOpenMigrateIdempotentAndPragmas(t *testing.T) {
 	if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("query schema_migrations: %v", err)
 	}
-	if count != 4 {
-		t.Fatalf("expected 4 applied migrations, got %d", count)
+	if count != 5 {
+		t.Fatalf("expected 5 applied migrations, got %d", count)
 	}
 
-	// Verify migration 4 added weather columns.
+	// Verify migration 4 & 5 added weather and health columns.
 	for _, check := range []struct{ tbl, col string }{
 		{"users", "weather_city"},
 		{"users", "weather_lat"},
@@ -64,6 +64,9 @@ func TestOpenMigrateIdempotentAndPragmas(t *testing.T) {
 		{"entries", "weather_temp_c"},
 		{"entries", "weather_humidity"},
 		{"entries", "weather_summary"},
+		{"entries", "resting_hr"},
+		{"entries", "hrv_ms"},
+		{"entries", "cycle_phase"},
 	} {
 		var exists int
 		if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?", check.tbl, check.col).Scan(&exists); err != nil {
@@ -83,8 +86,8 @@ func TestOpenMigrateIdempotentAndPragmas(t *testing.T) {
 		t.Fatalf("expected entries.source column with default 'manual', got %d", colCount)
 	}
 
-	// Verify migration 3 created OAuth & token tables.
-	for _, tbl := range []string{"oauth_clients", "oauth_codes", "api_tokens"} {
+	// Verify migration 3 & 5 created OAuth, token, and health tables.
+	for _, tbl := range []string{"oauth_clients", "oauth_codes", "api_tokens", "health_connections"} {
 		var exists int
 		if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", tbl).Scan(&exists); err != nil {
 			t.Fatalf("check table %s: %v", tbl, err)

@@ -55,7 +55,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client) {
 		t.Fatalf("web assets: %v", err)
 	}
 
-	handler := api.NewServer(cfg, database, st, ps, auth.NewOAuthService(cfg), nil, webFS)
+	handler := api.NewServer(cfg, database, st, ps, auth.NewOAuthService(cfg), nil, nil, webFS)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
@@ -154,8 +154,8 @@ func TestAPIEndToEnd(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&swOut)
 	_ = resp.Body.Close()
 
-	// Create entry
-	skin := 8
+	// Create entry (reversed scale: 2=clear/great)
+	skin := 2
 	itch := 2
 	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries", map[string]any{
 		"local_date":        "2026-12-20",
@@ -257,7 +257,7 @@ func TestAPIEndToEnd(t *testing.T) {
 	var anOut store.AnalyzeResult
 	_ = json.NewDecoder(resp.Body).Decode(&anOut)
 	_ = resp.Body.Close()
-	if anOut.Matched.Days != 1 || anOut.Matched.AvgSkinScore == nil || *anOut.Matched.AvgSkinScore != 8 {
+	if anOut.Matched.Days != 1 || anOut.Matched.AvgSkinScore == nil || *anOut.Matched.AvgSkinScore != 2 {
 		t.Fatalf("unexpected analyze result: %+v", anOut)
 	}
 
@@ -358,6 +358,20 @@ func TestAPIEndToEnd(t *testing.T) {
 			t.Fatalf("expected 400 for %s, got resp=%v err=%v", bad, r, err)
 		}
 		_ = r.Body.Close()
+	}
+
+	// Health status endpoint (unconnected by default)
+	resp, err = client.Get(srv.URL + "/api/health/status")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("health status failed: resp=%v err=%v", resp, err)
+	}
+	var hsOut struct {
+		Connected bool `json:"connected"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&hsOut)
+	_ = resp.Body.Close()
+	if hsOut.Connected {
+		t.Fatalf("expected unconnected health status by default")
 	}
 
 	// Static PWA files served

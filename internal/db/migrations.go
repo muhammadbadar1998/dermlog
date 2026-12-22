@@ -187,6 +187,27 @@ ALTER TABLE entries ADD COLUMN weather_humidity INTEGER;
 ALTER TABLE entries ADD COLUMN weather_summary TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		version: 5,
+		name:    "health_and_reversed_skin_scale",
+		sql: `
+UPDATE entries SET skin_score = 11 - skin_score WHERE skin_score BETWEEN 1 AND 10;
+
+ALTER TABLE entries ADD COLUMN resting_hr INTEGER;
+ALTER TABLE entries ADD COLUMN hrv_ms REAL;
+ALTER TABLE entries ADD COLUMN cycle_phase TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS health_connections (
+	user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+	provider TEXT NOT NULL DEFAULT 'google_health',
+	encrypted_tokens TEXT NOT NULL,
+	scopes TEXT NOT NULL DEFAULT '',
+	connected_at TEXT NOT NULL,
+	last_synced_at TEXT,
+	updated_at TEXT NOT NULL
+);
+`,
+	},
 }
 
 func migrate(sqlDB *sql.DB) error {

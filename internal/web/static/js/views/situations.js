@@ -265,9 +265,9 @@ export async function renderSituationsView(container, { navigate }) {
       ),
       el('div', { class: 'grid-stats' },
         el('div', { class: 'stat-box' },
-          el('div', { class: 'stat-label' }, 'Avg Skin Score'),
+          el('div', { class: 'stat-label' }, 'Avg Skin Severity'),
           el('div', { class: 'stat-value' }, fmtNum(m.avg_skin_score)),
-          el('div', { class: `stat-sub ${deltaClass(d.skin_score, true)}` },
+          el('div', { class: `stat-sub ${deltaClass(d.skin_score, false)}` },
             d.skin_score !== null ? `${fmtDelta(d.skin_score)} vs base` : `base: ${fmtNum(b.avg_skin_score)}`
           )
         ),
@@ -367,7 +367,7 @@ export async function renderSituationsView(container, { navigate }) {
         ranking.forEach((r) => {
           const hasDelta = r.skin_delta !== null && r.skin_delta !== undefined;
           const badge = hasDelta
-            ? el('span', { class: `chip-badge ${r.skin_delta > 0 ? 'good' : (r.skin_delta < 0 ? 'bad' : '')}` }, `${fmtDelta(r.skin_delta)} skin`)
+            ? el('span', { class: `chip-badge ${r.skin_delta < 0 ? 'good' : (r.skin_delta > 0 ? 'bad' : '')}` }, `${fmtDelta(r.skin_delta)} skin`)
             : el('span', { class: 'chip-badge' }, 'need more data');
           listWrap.appendChild(el('div', {
             class: 'rank-item',
@@ -408,7 +408,7 @@ export async function renderSituationsView(container, { navigate }) {
         el('label', { class: 'toggle-check' }, kwCheck, 'Include keyword matches')
       ),
       el('p', { class: 'card-muted', style: { margin: '0 4px 10px', fontSize: '12.5px' } },
-        'Click any switch to inspect it on the switchboard. Positive skin delta = skin tends to look better; negative = tends to flare.'
+        'Click any switch to inspect it on the switchboard. Negative skin delta = skin tends to look better (closer to 1); positive = tends to flare.'
       ),
       listWrap
     );

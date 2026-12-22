@@ -69,9 +69,23 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
   );
 
   const weatherWrap = el('div', { class: 'stack' });
+  const healthWrap = el('div', { class: 'stack' });
   const agentsWrap = el('div', { class: 'stack' });
-  container.append(profileCard, appearanceCard, weatherWrap, exportCard, agentsWrap);
+  container.append(profileCard, appearanceCard, healthWrap, weatherWrap, exportCard, agentsWrap);
+
+  // Check URL hash query param for Google Health OAuth callback status
+  const hashQ = (window.location.hash || '').split('?')[1] || '';
+  const hp = new URLSearchParams(hashQ).get('health');
+  if (hp === 'connected') {
+    toast('Fitbit / Google Health connected!', 'success');
+    window.history.replaceState({}, '', window.location.pathname + '#settings');
+  } else if (hp === 'error' || hp === 'disabled') {
+    toast(hp === 'disabled' ? 'Google OAuth is not configured on this server.' : 'Could not connect Fitbit / Google Health. Please try again.', 'error');
+    window.history.replaceState({}, '', window.location.pathname + '#settings');
+  }
+
   renderWeatherCard(weatherWrap, user);
+  await renderHealthCard(healthWrap);
   await renderAgentsCard(agentsWrap);
 
   if (user.role === 'admin') {
@@ -203,6 +217,100 @@ function renderWeatherCard(wrap, user) {
     ),
     resultsWrap
   ));
+}
+
+async function renderHealthCard(wrap) {
+  const statusEl = el('div', { class: 'card-muted', style: { fontSize: '13px' } }, 'Checking connection…');
+  const actionsEl = el('div', { class: 'row', style: { gap: '8px' } });
+  const previewEl = el('div', { class: 'card-muted', style: { fontSize: '12.5px' } });
+
+  const loadStatus = async () => {
+    clear(actionsEl);
+    clear(previewEl);
+    try {
+      const st = await api.get('/api/health/status');
+      if (!st.connected) {
+        statusEl.textContent = st.google_enabled
+          ? 'Connect your Google Health / Fitbit account to pull sleep, resting heart rate, HRV, and menstrual cycle status automatically. All of these can also be logged manually.'
+          : 'Google OAuth is not configured on this server — you can still enter sleep, cycle phase, resting HR, and HRV manually on the Log screen.';
+        if (st.google_enabled) {
+          actionsEl.appendChild(el('a', {
+            href: '/auth/google/health/connect',
+            class: 'btn btn-primary btn-sm'
+          }, 'Connect Fitbit / Google Health'));
+        }
+        return;
+      }
+
+      const synced = st.last_synced_at
+        ? `Last synced ${new Date(st.last_synced_at).toLocaleString()}`
+        : 'Connected — not synced yet';
+      statusEl.textContent = `Fitbit / Google Health connected. ${synced}.`;
+
+      const syncBtn = el('button', {
+        type: 'button', class: 'btn btn-primary btn-sm',
+        onclick: async () => {
+          syncBtn.disabled = true;
+          syncBtn.textContent = 'Syncing…';
+          clear(previewEl);
+          try {
+            const today = new Date().toISOString().slice(0, 10);
+            const data = await api.post('/api/health/sync', { date: today });
+            const parts = [];
+            if (data.sleep_hours !== null && data.sleep_hours !== undefined) parts.push(`Sleep: ${data.sleep_hours}h`);
+            if (data.resting_hr !== null && data.resting_hr !== undefined) parts.push(`RHR: ${data.resting_hr} bpm`);
+            if (data.hrv_ms !== null && data.hrv_ms !== undefined) parts.push(`HRV: ${data.hrv_ms} ms`);
+            if (data.cycle_phase) parts.push(`Cycle: ${data.cycle_phase}`);
+            previewEl.textContent = parts.length > 0
+              ? `Today's pull — ${parts.join(' · ')}`
+              : `Connected and reached Google Health, no data points found yet for ${today}.`;
+            if (data.warnings && data.warnings.length > 0) {
+              previewEl.textContent += ` (${data.warnings.join('; ')})`;
+            }
+            toast('Sync complete', 'success');
+            loadStatus();
+          } catch (err) {
+            toast(err.message, 'error');
+            previewEl.textContent = err.message;
+          } finally {
+            syncBtn.disabled = false;
+            syncBtn.textContent = 'Test Sync Now';
+          }
+        }
+      }, 'Test Sync Now');
+
+      const reconnectLink = el('a', { href: '/auth/google/health/connect', class: 'btn btn-sm' }, 'Reconnect');
+      const disconnectBtn = el('button', {
+        type: 'button', class: 'btn btn-danger btn-sm',
+        onclick: async () => {
+          const ok = await confirmDialog('Disconnect Fitbit / Google Health?', 'Saved encrypted tokens will be deleted immediately. Your past journal entries stay intact.', 'Disconnect');
+          if (!ok) return;
+          try {
+            await api.del('/api/health/connection');
+            toast('Disconnected Fitbit / Google Health');
+            loadStatus();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        }
+      }, 'Disconnect');
+      actionsEl.append(syncBtn, reconnectLink, disconnectBtn);
+    } catch (err) {
+      statusEl.textContent = `Could not check health connection: ${err.message}`;
+    }
+  };
+
+  wrap.appendChild(el('div', { class: 'card stack' },
+    el('h2', { class: 'card-title', style: { margin: '0' } }, 'Fitbit / Google Health Sync'),
+    statusEl,
+    actionsEl,
+    previewEl,
+    el('div', { class: 'card-muted', style: { fontSize: '12px' } },
+      'Tokens are encrypted at rest with AES-256-GCM. Note: while the Google OAuth app is in Testing mode, connections expire every 7 days — just tap Reconnect.'
+    )
+  ));
+
+  await loadStatus();
 }
 
 async function renderAgentsCard(wrap) {

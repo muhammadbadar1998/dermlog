@@ -5,7 +5,17 @@ import {
 } from '../dom.js';
 
 const MOODS = ['Calm', 'Good', 'Okay', 'Tired', 'Stressed', 'Frustrated'];
+const CYCLE_PHASES = ['Period', 'Follicular', 'Ovulation', 'Luteal'];
 const SWATCH_COLORS = ['#2a6f5b', '#3a7ca5', '#7c5cbf', '#b84439', '#c47b27', '#2f8f83', '#8c5a3c', '#5f6862'];
+
+function skinSeverityLabel(score) {
+  if (score === null || score === undefined) return 'Optional · tap 1–10';
+  if (score === 1) return '1 · Clear / Perfect';
+  if (score <= 3) return `${score} · Mild`;
+  if (score <= 6) return `${score} · Moderate`;
+  if (score <= 8) return `${score} · Flare`;
+  return `${score} · Severe Flare`;
+}
 
 export async function renderLogView(container, { user, param, navigate }) {
   const editingId = param || '';
@@ -14,7 +24,7 @@ export async function renderLogView(container, { user, param, navigate }) {
   container.appendChild(el('div', { class: 'page-header' },
     el('div', {},
       el('h1', { class: 'page-title' }, isEditing ? 'Edit Log Entry' : 'Log Your Day'),
-      el('p', { class: 'page-subtitle' }, 'Write freely, tap quick metrics, and flip any situation switches.')
+      el('p', { class: 'page-subtitle' }, 'Everything is optional — tap what matters and save.')
     ),
     isEditing ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => navigate('#history') }, 'Back to History') : null
   ));
@@ -84,18 +94,21 @@ export async function renderLogView(container, { user, param, navigate }) {
   let switches = [];
   let existing = null;
   let latestEntry = null;
+  let healthStatus = { connected: false };
 
   try {
-    const [sugRes, swRes, entRes, sumRes] = await Promise.all([
+    const [sugRes, swRes, entRes, sumRes, hsRes] = await Promise.all([
       api.get('/api/entries/suggestions'),
       api.get('/api/switches'),
       isEditing ? api.get(`/api/entries/${encodeURIComponent(editingId)}`) : Promise.resolve(null),
-      !isEditing ? api.get('/api/entries/summary?days=14').catch(() => null) : Promise.resolve(null)
+      !isEditing ? api.get('/api/entries/summary?days=14').catch(() => null) : Promise.resolve(null),
+      api.get('/api/health/status').catch(() => ({ connected: false }))
     ]);
     suggestions = sugRes || suggestions;
     switches = (swRes && swRes.switches) || [];
     existing = entRes ? entRes.entry : null;
     latestEntry = sumRes && sumRes.latest_entry ? sumRes.latest_entry : null;
+    healthStatus = hsRes || healthStatus;
   } catch (err) {
     loading.textContent = `Could not load form: ${err.message}`;
     return;
@@ -116,6 +129,9 @@ export async function renderLogView(container, { user, param, navigate }) {
     moisturizerNotes: existing ? existing.moisturizer_notes : '',
     sleepHours: existing && existing.sleep_hours !== null ? String(existing.sleep_hours) : '',
     sleepQuality: existing ? existing.sleep_quality : null,
+    restingHR: existing && existing.resting_hr !== null && existing.resting_hr !== undefined ? String(existing.resting_hr) : '',
+    hrvMs: existing && existing.hrv_ms !== null && existing.hrv_ms !== undefined ? String(existing.hrv_ms) : '',
+    cyclePhase: existing ? (existing.cycle_phase || '') : '',
     mood: existing ? existing.mood : '',
     bodyAreas: new Set(existing ? existing.body_areas : []),
     medications: new Set(existing ? existing.medications : []),
@@ -140,7 +156,7 @@ export async function renderLogView(container, { user, param, navigate }) {
                 logged_at: combineLocalDateTime(state.localDate, state.localTime),
                 local_date: state.localDate,
                 notes: 'Calm day, same routine as usual.',
-                skin_score: 8,
+                skin_score: 2,
                 itch_score: 1,
                 moisturizer_count: base.moisturizer_count || 2,
                 moisturizer_notes: base.moisturizer_notes || '',
@@ -192,25 +208,43 @@ export async function renderLogView(container, { user, param, navigate }) {
   notesArea.value = state.notes;
 
   const notesCard = el('div', { class: 'card stack' },
-    el('div', { class: 'grid-2' },
-      el('div', { class: 'field' }, el('label', {}, 'Date'), dateInput),
-      el('div', { class: 'field' }, el('label', {}, 'Time'), timeInput)
-    ),
     el('div', { class: 'field' },
-      el('label', {}, 'Free-text journal'),
+      el('label', {}, 'Quick notes (optional)'),
       notesArea
     )
   );
 
-  // --- Skin Severity card ---
+  const dateTimeSummary = el('summary', {}, `Date & Time · ${state.localDate} ${state.localTime}`);
+  const updateDateTimeSummary = () => {
+    dateTimeSummary.textContent = `Date & Time · ${state.localDate} ${state.localTime}`;
+  };
+  dateInput.addEventListener('change', updateDateTimeSummary);
+  timeInput.addEventListener('change', updateDateTimeSummary);
+
+  const dateTimeDetails = el('details', { class: 'card-details', open: isEditing },
+    dateTimeSummary,
+    el('div', { class: 'details-body' },
+      el('div', { class: 'grid-2' },
+        el('div', { class: 'field' }, el('label', {}, 'Date'), dateInput),
+        el('div', { class: 'field' }, el('label', {}, 'Time'), timeInput)
+      )
+    )
+  );
+
+  // --- Skin Severity card (reversed colored spectrum: 1 = Clear/Perfect → 10 = Severe Flare) ---
   const scoreGrid = el('div', { class: 'score-grid' });
+  const scoreLabel = el('span', {
+    class: 'card-muted',
+    style: { fontWeight: '600', fontSize: '12.5px' }
+  }, skinSeverityLabel(state.skinScore));
+
   const renderSkinScore = () => {
     clear(scoreGrid);
+    scoreLabel.textContent = skinSeverityLabel(state.skinScore);
     for (let i = 1; i <= 10; i++) {
-      const sev = i <= 4 ? 'sev-bad' : (i <= 6 ? 'sev-mid' : 'sev-good');
       const btn = el('button', {
         type: 'button',
-        class: `score-btn ${sev} ${state.skinScore === i ? 'active' : ''}`,
+        class: `score-btn sev-${i} ${state.skinScore === i ? 'active' : ''}`,
         onclick: () => {
           state.skinScore = state.skinScore === i ? null : i;
           renderSkinScore();
@@ -220,6 +254,21 @@ export async function renderLogView(container, { user, param, navigate }) {
     }
   };
   renderSkinScore();
+
+  const severityCard = el('div', { class: 'card stack' },
+    el('div', { class: 'card-title', style: { marginBottom: '2px' } },
+      el('span', {}, 'How is your skin?'),
+      scoreLabel
+    ),
+    el('div', { class: 'spectrum-wrap' },
+      el('div', { class: 'spectrum-bar', 'aria-hidden': 'true' }),
+      el('div', { class: 'spectrum-labels' },
+        el('span', { class: 'sp-good' }, '1 · Clear / Perfect'),
+        el('span', { class: 'sp-bad' }, '10 · Severe Flare')
+      )
+    ),
+    scoreGrid
+  );
 
   const makeSlider = (label, key) => {
     const valSpan = el('span', { class: 'slider-val' }, state[key] === null ? '—' : String(state[key]));
@@ -251,13 +300,10 @@ export async function renderLogView(container, { user, param, navigate }) {
     );
   };
 
-  const severityCard = el('div', { class: 'card stack' },
-    el('div', { class: 'card-title' },
-      el('span', {}, 'Skin Severity'),
-      el('span', { class: 'card-muted', style: { fontWeight: '500', fontSize: '12px' } }, '1 = severe flare · 10 = clear')
-    ),
-    scoreGrid,
-    el('div', { class: 'stack', style: { marginTop: '6px' } },
+  const hasDetailScores = state.itchScore !== null || state.rednessScore !== null || state.drynessScore !== null;
+  const detailScoresDetails = el('details', { class: 'card-details', open: isEditing && hasDetailScores },
+    el('summary', {}, 'Itch, Redness & Dryness (optional)'),
+    el('div', { class: 'details-body stack' },
       makeSlider('Itch', 'itchScore'),
       makeSlider('Redness', 'rednessScore'),
       makeSlider('Dryness', 'drynessScore')
@@ -288,6 +334,16 @@ export async function renderLogView(container, { user, param, navigate }) {
     placeholder: 'e.g. 7.5', value: state.sleepHours,
     oninput: () => { state.sleepHours = sleepInput.value; }
   });
+  const rhrInput = el('input', {
+    type: 'number', class: 'input', min: '25', max: '240', step: '1',
+    placeholder: 'e.g. 58', value: state.restingHR,
+    oninput: () => { state.restingHR = rhrInput.value; }
+  });
+  const hrvInput = el('input', {
+    type: 'number', class: 'input', min: '0', max: '500', step: '0.1',
+    placeholder: 'e.g. 62', value: state.hrvMs,
+    oninput: () => { state.hrvMs = hrvInput.value; }
+  });
 
   const sleepDots = el('div', { class: 'dot-row' });
   const renderSleepDots = () => {
@@ -305,6 +361,22 @@ export async function renderLogView(container, { user, param, navigate }) {
   };
   renderSleepDots();
 
+  const cycleWrap = el('div', { class: 'chip-list' });
+  const renderCycleChips = () => {
+    clear(cycleWrap);
+    CYCLE_PHASES.forEach((ph) => {
+      cycleWrap.appendChild(el('button', {
+        type: 'button',
+        class: `chip ${state.cyclePhase === ph ? 'active' : ''}`,
+        onclick: () => {
+          state.cyclePhase = state.cyclePhase === ph ? '' : ph;
+          renderCycleChips();
+        }
+      }, ph));
+    });
+  };
+  renderCycleChips();
+
   const moodWrap = el('div', { class: 'chip-list' });
   const renderMoods = () => {
     clear(moodWrap);
@@ -321,8 +393,63 @@ export async function renderLogView(container, { user, param, navigate }) {
   };
   renderMoods();
 
+  const syncNotice = el('div', { class: 'card-muted', style: { fontSize: '12px' }, hidden: true });
+  const fitbitSyncBtn = healthStatus.connected ? el('button', {
+    type: 'button', class: 'btn btn-sm',
+    onclick: async () => {
+      fitbitSyncBtn.disabled = true;
+      fitbitSyncBtn.textContent = 'Syncing…';
+      syncNotice.hidden = true;
+      try {
+        const data = await api.post('/api/health/sync', { date: state.localDate });
+        const filled = [];
+        if (data.sleep_hours !== null && data.sleep_hours !== undefined) {
+          state.sleepHours = String(data.sleep_hours);
+          sleepInput.value = state.sleepHours;
+          filled.push(`sleep ${data.sleep_hours}h`);
+        }
+        if (data.sleep_quality !== null && data.sleep_quality !== undefined) {
+          state.sleepQuality = data.sleep_quality;
+          renderSleepDots();
+        }
+        if (data.resting_hr !== null && data.resting_hr !== undefined) {
+          state.restingHR = String(data.resting_hr);
+          rhrInput.value = state.restingHR;
+          filled.push(`RHR ${data.resting_hr}`);
+        }
+        if (data.hrv_ms !== null && data.hrv_ms !== undefined) {
+          state.hrvMs = String(data.hrv_ms);
+          hrvInput.value = state.hrvMs;
+          filled.push(`HRV ${data.hrv_ms}`);
+        }
+        if (data.cycle_phase) {
+          state.cyclePhase = data.cycle_phase;
+          renderCycleChips();
+          filled.push(`cycle ${data.cycle_phase}`);
+        }
+        if (filled.length > 0) {
+          toast(`Synced from Fitbit: ${filled.join(', ')}`, 'success');
+        } else {
+          toast('No Fitbit data found yet for this date — fill manually anytime');
+        }
+        if (data.warnings && data.warnings.length > 0) {
+          syncNotice.textContent = data.warnings.join(' · ');
+          syncNotice.hidden = false;
+        }
+      } catch (err) {
+        clear(syncNotice);
+        syncNotice.appendChild(document.createTextNode(err.message + ' '));
+        syncNotice.appendChild(el('a', { href: '#settings' }, 'Open Settings'));
+        syncNotice.hidden = false;
+        toast(err.message, 'error');
+      } finally {
+        fitbitSyncBtn.disabled = false;
+        fitbitSyncBtn.textContent = 'Sync Fitbit';
+      }
+    }
+  }, 'Sync Fitbit') : null;
+
   const routineCard = el('div', { class: 'card stack' },
-    el('h2', { class: 'card-title' }, 'Moisturizing, Sleep & Mood'),
     el('div', { class: 'grid-2' },
       el('div', { class: 'field' },
         el('label', {}, 'Times moisturized'),
@@ -345,17 +472,32 @@ export async function renderLogView(container, { user, param, navigate }) {
         )
       ),
       el('div', { class: 'field' },
-        el('label', {}, 'Moisturizer notes'),
+        el('label', {}, 'Moisturizer notes (optional)'),
         moistNoteInput
       )
     ),
     (suggestions.moisturizer_notes || []).length > 0 ? moistQuickWrap : null,
-    el('hr', { class: 'divider' }),
+    el('div', { class: 'field' }, el('label', {}, 'How are you feeling? (optional)'), moodWrap)
+  );
+
+  const healthMetricsCard = el('div', { class: 'card stack' },
+    el('div', { class: 'card-title', style: { marginBottom: '2px' } },
+      el('span', {}, 'Sleep, Cycle & Body Metrics'),
+      fitbitSyncBtn
+    ),
+    syncNotice,
     el('div', { class: 'grid-2' },
       el('div', { class: 'field' }, el('label', {}, 'Sleep hours'), sleepInput),
       el('div', { class: 'field' }, el('label', {}, 'Sleep quality (1–5)'), sleepDots)
     ),
-    el('div', { class: 'field' }, el('label', {}, 'How are you feeling?'), moodWrap)
+    el('div', { class: 'field' },
+      el('label', {}, 'Menstrual cycle phase (optional)'),
+      cycleWrap
+    ),
+    el('div', { class: 'grid-2' },
+      el('div', { class: 'field' }, el('label', {}, 'Resting HR (bpm)'), rhrInput),
+      el('div', { class: 'field' }, el('label', {}, 'HRV (ms)'), hrvInput)
+    )
   );
 
   // --- Chip picker builder for Body Areas / Medications / Substances ---
@@ -404,13 +546,16 @@ export async function renderLogView(container, { user, param, navigate }) {
     );
   }
 
-  const tagsCard = el('div', { class: 'card stack' },
-    el('h2', { class: 'card-title' }, 'Medications, Substances & Body Areas'),
-    buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…'),
-    el('hr', { class: 'divider' }),
-    buildChipPicker('Medications / creams', state.medications, suggestions.medications, 'e.g. Hydrocortisone, Zyrtec…'),
-    el('hr', { class: 'divider' }),
-    buildChipPicker('Substances / exposures', state.substances, suggestions.substances, 'e.g. Alcohol, Coffee, Dairy…')
+  const hasTags = state.bodyAreas.size > 0 || state.medications.size > 0 || state.substances.size > 0;
+  const tagsDetails = el('details', { class: 'card-details', open: isEditing && hasTags },
+    el('summary', {}, 'Medications, Substances & Body Areas (optional)'),
+    el('div', { class: 'details-body stack' },
+      buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…'),
+      el('hr', { class: 'divider' }),
+      buildChipPicker('Medications / creams', state.medications, suggestions.medications, 'e.g. Hydrocortisone, Zyrtec…'),
+      el('hr', { class: 'divider' }),
+      buildChipPicker('Substances / exposures', state.substances, suggestions.substances, 'e.g. Alcohol, Coffee, Dairy…')
+    )
   );
 
   // --- Custom Switches card ---
@@ -569,17 +714,17 @@ export async function renderLogView(container, { user, param, navigate }) {
     ...(suggestions.body_areas || []).map((a) => el('option', { value: a }, a))
   );
 
-  const photosCard = el('div', { class: 'card stack' },
-    el('div', { class: 'card-title' },
-      el('span', {}, 'Photos (optional)'),
+  const photosDetails = el('details', { class: 'card-details', open: isEditing && state.existingPhotos.length > 0 },
+    el('summary', {}, 'Photos (optional)'),
+    el('div', { class: 'details-body stack' },
       el('div', { class: 'row' },
         photoAreaSel,
         el('button', { type: 'button', class: 'btn btn-sm', onclick: () => fileInput.click() }, 'Add Photo')
-      )
-    ),
-    fileInput,
-    el('div', { class: 'card-muted', style: { fontSize: '12px' } }, 'JPEG, PNG, or WebP up to 10 MB. EXIF/GPS metadata stripped & encrypted with AES-256-GCM at rest.'),
-    photoGrid
+      ),
+      fileInput,
+      el('div', { class: 'card-muted', style: { fontSize: '12px' } }, 'JPEG, PNG, or WebP up to 10 MB. EXIF/GPS metadata stripped & encrypted with AES-256-GCM at rest.'),
+      photoGrid
+    )
   );
 
   // --- Save bar ---
@@ -601,6 +746,9 @@ export async function renderLogView(container, { user, param, navigate }) {
         moisturizer_notes: state.moisturizerNotes,
         sleep_hours: state.sleepHours !== '' ? Number(state.sleepHours) : null,
         sleep_quality: state.sleepQuality,
+        resting_hr: state.restingHR !== '' ? Math.round(Number(state.restingHR)) : null,
+        hrv_ms: state.hrvMs !== '' ? Number(state.hrvMs) : null,
+        cycle_phase: state.cyclePhase,
         mood: state.mood,
         medications: [...state.medications],
         substances: [...state.substances],
@@ -635,5 +783,5 @@ export async function renderLogView(container, { user, param, navigate }) {
     saveBtn
   );
 
-  container.append(notesCard, severityCard, routineCard, tagsCard, switchesCard, photosCard, saveBar);
+  container.append(severityCard, notesCard, routineCard, healthMetricsCard, switchesCard, detailScoresDetails, tagsDetails, photosDetails, dateTimeDetails, saveBar);
 }

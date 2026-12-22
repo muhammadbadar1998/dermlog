@@ -56,7 +56,8 @@ func (s *Store) ExportCSV(ctx context.Context, userID string, w io.Writer) error
 		"id", "local_date", "logged_at", "skin_score", "itch_score", "redness_score", "dryness_score",
 		"moisturizer_count", "moisturizer_notes", "sleep_hours", "sleep_quality", "mood",
 		"medications", "substances", "body_areas", "notes", "source",
-		"weather_temp_c", "weather_humidity", "weather_summary", "photo_count",
+		"weather_temp_c", "weather_humidity", "weather_summary",
+		"resting_hr", "hrv_ms", "cycle_phase", "photo_count",
 	}
 	for _, sw := range switches {
 		header = append(header, "switch:"+sw.Name)
@@ -87,6 +88,9 @@ func (s *Store) ExportCSV(ctx context.Context, userID string, w io.Writer) error
 			floatPtrStr(e.WeatherTempC),
 			intPtrStr(e.WeatherHumidity),
 			e.WeatherSummary,
+			intPtrStr(e.RestingHR),
+			floatPtrStr(e.HRVMs),
+			e.CyclePhase,
 			strconv.Itoa(len(e.Photos)),
 		}
 		for _, sw := range switches {

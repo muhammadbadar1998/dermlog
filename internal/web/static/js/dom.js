@@ -218,7 +218,7 @@ export function fmtDelta(val, suffix = '') {
 
 export function scoreBadgeClass(score) {
   if (score === null || score === undefined) return '';
-  if (score <= 4) return 'bad';
+  if (score <= 3) return 'good';
   if (score <= 6) return 'warn';
-  return 'good';
+  return 'bad';
 }

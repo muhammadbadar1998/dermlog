@@ -144,7 +144,7 @@ export function renderTimelineChart(points) {
   }
 
   const legend = el('div', { class: 'row', style: { fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px' } },
-    el('span', {}, el('span', { style: { display: 'inline-block', width: '14px', height: '3px', background: 'var(--primary)', verticalAlign: 'middle', marginRight: '5px' } }), 'Skin Score (higher = better)'),
+    el('span', {}, el('span', { style: { display: 'inline-block', width: '14px', height: '3px', background: 'var(--primary)', verticalAlign: 'middle', marginRight: '5px' } }), 'Skin Severity (lower = better)'),
     el('span', {}, el('span', { style: { display: 'inline-block', width: '14px', height: '0', borderTop: '2.5px dashed var(--danger)', verticalAlign: 'middle', marginRight: '5px' } }), 'Itch (lower = better)'),
     el('span', {}, el('span', { style: { display: 'inline-block', width: '12px', height: '12px', background: 'var(--primary)', opacity: '0.2', verticalAlign: 'middle', marginRight: '5px', borderRadius: '2px' } }), 'Situation Matched')
   );
@@ -155,7 +155,7 @@ export function renderTimelineChart(points) {
 // Horizontal side-by-side metric comparison bars (Matched vs Baseline).
 export function renderComparisonBars(matched, baseline) {
   const rows = [
-    { label: 'Skin Score', m: matched.avg_skin_score, b: baseline.avg_skin_score, max: 10, goodHigh: true },
+    { label: 'Skin Sev.', m: matched.avg_skin_score, b: baseline.avg_skin_score, max: 10, goodHigh: false },
     { label: 'Itch', m: matched.avg_itch_score, b: baseline.avg_itch_score, max: 10, goodHigh: false },
     { label: 'Redness', m: matched.avg_redness_score, b: baseline.avg_redness_score, max: 10, goodHigh: false },
     { label: 'Dryness', m: matched.avg_dryness_score, b: baseline.avg_dryness_score, max: 10, goodHigh: false }

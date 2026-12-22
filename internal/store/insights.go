@@ -172,7 +172,7 @@ func (d *daySummary) hasOutcome() bool {
 }
 
 func (d *daySummary) isFlare() bool {
-	if d.skinCount > 0 && (d.skinSum/float64(d.skinCount)) <= 4.0 {
+	if d.skinCount > 0 && (d.skinSum/float64(d.skinCount)) >= 7.0 {
 		return true
 	}
 	if d.hasItch && d.maxItch >= 7 {

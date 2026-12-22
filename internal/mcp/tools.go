@@ -29,7 +29,7 @@ func toolDefinitions() []map[string]any {
 					"local_date":        map[string]any{"type": "string", "description": "YYYY-MM-DD local date (defaults to today UTC if omitted)."},
 					"logged_at":         map[string]any{"type": "string", "description": "RFC3339 timestamp (defaults to now UTC if omitted)."},
 					"notes":             map[string]any{"type": "string", "description": "Free-text journal summary."},
-					"skin_score":        map[string]any{"type": "integer", "minimum": 1, "maximum": 10, "description": "Overall skin score: 1=severe flare, 10=clear."},
+					"skin_score":        map[string]any{"type": "integer", "minimum": 1, "maximum": 10, "description": "Overall skin severity score: 1=clear/perfect, 10=severe flare."},
 					"itch_score":        map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
 					"redness_score":     map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
 					"dryness_score":     map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
@@ -37,6 +37,9 @@ func toolDefinitions() []map[string]any {
 					"moisturizer_notes": map[string]any{"type": "string"},
 					"sleep_hours":       map[string]any{"type": "number", "minimum": 0, "maximum": 24},
 					"sleep_quality":     map[string]any{"type": "integer", "minimum": 1, "maximum": 5},
+					"resting_hr":        map[string]any{"type": "integer", "minimum": 25, "maximum": 240},
+					"hrv_ms":            map[string]any{"type": "number", "minimum": 0, "maximum": 500},
+					"cycle_phase":       map[string]any{"type": "string", "description": "Optional menstrual cycle phase (e.g. Period, Follicular, Ovulation, Luteal)."},
 					"mood":              map[string]any{"type": "string"},
 					"medications":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"substances":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
@@ -58,7 +61,7 @@ func toolDefinitions() []map[string]any {
 				"properties": map[string]any{
 					"entry_id":          map[string]any{"type": "string"},
 					"notes":             map[string]any{"type": "string"},
-					"skin_score":        map[string]any{"type": "integer", "minimum": 1, "maximum": 10},
+					"skin_score":        map[string]any{"type": "integer", "minimum": 1, "maximum": 10, "description": "Overall skin severity score: 1=clear/perfect, 10=severe flare."},
 					"itch_score":        map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
 					"redness_score":     map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
 					"dryness_score":     map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
@@ -66,6 +69,9 @@ func toolDefinitions() []map[string]any {
 					"moisturizer_notes": map[string]any{"type": "string"},
 					"sleep_hours":       map[string]any{"type": "number", "minimum": 0, "maximum": 24},
 					"sleep_quality":     map[string]any{"type": "integer", "minimum": 1, "maximum": 5},
+					"resting_hr":        map[string]any{"type": "integer", "minimum": 25, "maximum": 240},
+					"hrv_ms":            map[string]any{"type": "number", "minimum": 0, "maximum": 500},
+					"cycle_phase":       map[string]any{"type": "string"},
 					"mood":              map[string]any{"type": "string"},
 					"medications":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"substances":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
@@ -222,6 +228,9 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			MoisturizerNotes *string        `json:"moisturizer_notes"`
 			SleepHours       *float64       `json:"sleep_hours"`
 			SleepQuality     *int           `json:"sleep_quality"`
+			RestingHR        *int           `json:"resting_hr"`
+			HRVMs            *float64       `json:"hrv_ms"`
+			CyclePhase       *string        `json:"cycle_phase"`
 			Mood             *string        `json:"mood"`
 			Medications      []string       `json:"medications"`
 			Substances       []string       `json:"substances"`
@@ -252,6 +261,9 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			MoisturizerNotes: existing.MoisturizerNotes,
 			SleepHours:       existing.SleepHours,
 			SleepQuality:     existing.SleepQuality,
+			RestingHR:        existing.RestingHR,
+			HRVMs:            existing.HRVMs,
+			CyclePhase:       existing.CyclePhase,
 			Mood:             existing.Mood,
 			Medications:      existing.Medications,
 			Substances:       existing.Substances,
@@ -285,6 +297,15 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 		}
 		if patch.SleepQuality != nil {
 			merged.SleepQuality = patch.SleepQuality
+		}
+		if patch.RestingHR != nil {
+			merged.RestingHR = patch.RestingHR
+		}
+		if patch.HRVMs != nil {
+			merged.HRVMs = patch.HRVMs
+		}
+		if patch.CyclePhase != nil {
+			merged.CyclePhase = *patch.CyclePhase
 		}
 		if patch.Mood != nil {
 			merged.Mood = *patch.Mood

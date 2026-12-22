@@ -8,6 +8,7 @@ import (
 	"dermlog/internal/auth"
 	"dermlog/internal/config"
 	"dermlog/internal/db"
+	"dermlog/internal/health"
 	"dermlog/internal/mcp"
 	"dermlog/internal/photos"
 	"dermlog/internal/store"
@@ -22,6 +23,7 @@ type Server struct {
 	photos  *photos.Storage
 	oauth   *auth.OAuthService
 	weather *weather.Client
+	health  *health.Client
 	mcp     *mcp.Server
 	webFS   fs.FS
 }
@@ -34,6 +36,7 @@ func NewServer(
 	ps *photos.Storage,
 	oauthSvc *auth.OAuthService,
 	weatherClient *weather.Client,
+	healthClient *health.Client,
 	webFS fs.FS,
 ) http.Handler {
 	s := &Server{
@@ -43,6 +46,7 @@ func NewServer(
 		photos:  ps,
 		oauth:   oauthSvc,
 		weather: weatherClient,
+		health:  healthClient,
 		mcp:     mcp.NewServer(cfg, st, weatherClient),
 		webFS:   webFS,
 	}
@@ -69,6 +73,12 @@ func NewServer(
 	mux.Handle("PUT /api/me/preferences", authed(s.handleUpdatePreferences))
 	mux.Handle("GET /api/weather/search", authed(s.handleWeatherSearch))
 	mux.Handle("GET /api/weather/reverse", authed(s.handleWeatherReverse))
+
+	// Google Health / Fitbit incremental OAuth & sync
+	mux.Handle("GET /auth/google/health/connect", auth.RequireAuth(st, http.HandlerFunc(s.handleGoogleHealthConnect)))
+	mux.Handle("GET /api/health/status", authed(s.handleHealthStatus))
+	mux.Handle("POST /api/health/sync", authed(s.handleHealthSync))
+	mux.Handle("DELETE /api/health/connection", authed(s.handleHealthDisconnect))
 
 	// Entries
 	mux.Handle("GET /api/entries", authed(s.handleListEntries))

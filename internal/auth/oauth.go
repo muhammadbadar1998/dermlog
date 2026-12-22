@@ -36,7 +36,18 @@ type oauthCookiePayload struct {
 	State       string `json:"s"`
 	Verifier    string `json:"v"`
 	InviteToken string `json:"i,omitempty"`
+	Purpose     string `json:"p,omitempty"`
+	UserID      string `json:"u,omitempty"`
 	Exp         int64  `json:"e"`
+}
+
+// CallbackResult holds the outcome of handling a Google OAuth callback.
+type CallbackResult struct {
+	Purpose     string
+	UserID      string
+	InviteToken string
+	Identity    *store.OAuthIdentity
+	Token       *oauth2.Token
 }
 
 // OAuthService handles Google OAuth2 authorization code flow with PKCE S256
@@ -116,11 +127,84 @@ func (o *OAuthService) StartLogin(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
+// StartHealthConnect begins an incremental Google OAuth2 flow requesting Google Health scopes
+// with offline access so refresh tokens can be stored encrypted per user.
+func (o *OAuthService) StartHealthConnect(w http.ResponseWriter, r *http.Request, userID string, scopes []string) error {
+	if !o.Enabled() {
+		return ErrOAuthDisabled
+	}
+
+	stateBytes := make([]byte, 24)
+	if _, err := rand.Read(stateBytes); err != nil {
+		return err
+	}
+	state := base64.RawURLEncoding.EncodeToString(stateBytes)
+	verifier := oauth2.GenerateVerifier()
+
+	payload := oauthCookiePayload{
+		State:    state,
+		Verifier: verifier,
+		Purpose:  "health",
+		UserID:   userID,
+		Exp:      time.Now().UTC().Add(oauthStateTTL).Unix(),
+	}
+	signed, err := signPayload(payload, o.cfg.SessionSecret)
+	if err != nil {
+		return err
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookieName,
+		Value:    signed,
+		Path:     "/auth/google",
+		HttpOnly: true,
+		Secure:   o.cfg.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(oauthStateTTL.Seconds()),
+	})
+
+	hc := *o.oauthConfig
+	hc.Scopes = append([]string{"openid", "email"}, scopes...)
+	authURL := hc.AuthCodeURL(
+		state,
+		oauth2.AccessTypeOffline,
+		oauth2.S256ChallengeOption(verifier),
+		oauth2.SetAuthURLParam("prompt", "consent"),
+		oauth2.SetAuthURLParam("include_granted_scopes", "true"),
+	)
+	http.Redirect(w, r, authURL, http.StatusFound)
+	return nil
+}
+
+// RefreshHealthToken refreshes an expired Google Health OAuth2 token using its refresh token.
+func (o *OAuthService) RefreshHealthToken(ctx context.Context, tok *oauth2.Token, scopes []string) (*oauth2.Token, error) {
+	if !o.Enabled() {
+		return nil, ErrOAuthDisabled
+	}
+	if tok == nil || tok.RefreshToken == "" {
+		return nil, errors.New("missing refresh token")
+	}
+	hc := *o.oauthConfig
+	hc.Scopes = append([]string{"openid", "email"}, scopes...)
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, o.httpClient)
+	return hc.TokenSource(ctx, tok).Token()
+}
+
 // HandleCallback validates the state cookie, exchanges the authorization code using
 // PKCE, fetches verified Google userinfo, and returns the identity + invite token.
 func (o *OAuthService) HandleCallback(w http.ResponseWriter, r *http.Request) (*store.OAuthIdentity, string, error) {
+	res, err := o.HandleCallbackFull(w, r)
+	if err != nil {
+		return nil, "", err
+	}
+	return res.Identity, res.InviteToken, nil
+}
+
+// HandleCallbackFull validates the state cookie and exchanges the authorization code,
+// returning either a login identity or a Google Health token depending on cookie Purpose.
+func (o *OAuthService) HandleCallbackFull(w http.ResponseWriter, r *http.Request) (*CallbackResult, error) {
 	if !o.Enabled() {
-		return nil, "", ErrOAuthDisabled
+		return nil, ErrOAuthDisabled
 	}
 
 	// Clear the one-shot OAuth state cookie regardless of outcome.
@@ -135,41 +219,54 @@ func (o *OAuthService) HandleCallback(w http.ResponseWriter, r *http.Request) (*
 	})
 
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
-		return nil, "", fmt.Errorf("google oauth error: %s", errParam)
+		return nil, fmt.Errorf("google oauth error: %s", errParam)
 	}
 
 	stateParam := r.URL.Query().Get("state")
 	code := r.URL.Query().Get("code")
 	if stateParam == "" || code == "" {
-		return nil, "", ErrOAuthState
+		return nil, ErrOAuthState
 	}
 
 	c, err := r.Cookie(oauthStateCookieName)
 	if err != nil {
-		return nil, "", ErrOAuthState
+		return nil, ErrOAuthState
 	}
 	payload, err := verifyPayload(c.Value, o.cfg.SessionSecret)
 	if err != nil {
-		return nil, "", ErrOAuthState
+		return nil, ErrOAuthState
 	}
 	if payload.Exp < time.Now().UTC().Unix() {
-		return nil, "", ErrOAuthState
+		return nil, ErrOAuthState
 	}
 	if !hmac.Equal([]byte(payload.State), []byte(stateParam)) {
-		return nil, "", ErrOAuthState
+		return nil, ErrOAuthState
 	}
 
 	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, o.httpClient)
 	token, err := o.oauthConfig.Exchange(ctx, code, oauth2.VerifierOption(payload.Verifier))
 	if err != nil {
-		return nil, "", fmt.Errorf("exchange code: %w", err)
+		return nil, fmt.Errorf("exchange code: %w", err)
+	}
+
+	if payload.Purpose == "health" {
+		return &CallbackResult{
+			Purpose: "health",
+			UserID:  payload.UserID,
+			Token:   token,
+		}, nil
 	}
 
 	identity, err := o.fetchUserInfo(r.Context(), token)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return identity, payload.InviteToken, nil
+	return &CallbackResult{
+		Purpose:     "login",
+		InviteToken: payload.InviteToken,
+		Identity:    identity,
+		Token:       token,
+	}, nil
 }
 
 func (o *OAuthService) fetchUserInfo(ctx context.Context, token *oauth2.Token) (*store.OAuthIdentity, error) {

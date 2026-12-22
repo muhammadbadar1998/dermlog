@@ -7,8 +7,10 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"dermlog/internal/auth"
+	"dermlog/internal/health"
 	"dermlog/internal/store"
 )
 
@@ -41,14 +43,41 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
-	identity, inviteToken, err := s.oauth.HandleCallback(w, r)
+	res, err := s.oauth.HandleCallbackFull(w, r)
 	if err != nil {
 		slog.Warn("google oauth callback failed", "err", err)
 		http.Redirect(w, r, "/?error=oauth_failed#login", http.StatusFound)
 		return
 	}
 
-	user, err := s.store.AuthorizeAndUpsertOAuthUser(r.Context(), *identity, inviteToken, s.cfg.AdminEmails)
+	if res.Purpose == "health" {
+		tok := auth.ReadSessionToken(r)
+		if tok == "" {
+			http.Redirect(w, r, "/#settings?health=error", http.StatusFound)
+			return
+		}
+		sessUser, err := s.store.GetUserBySessionToken(r.Context(), tok)
+		if err != nil || sessUser.ID != res.UserID {
+			slog.Warn("google health callback user mismatch", "err", err)
+			http.Redirect(w, r, "/#settings?health=error", http.StatusFound)
+			return
+		}
+		enc, err := health.EncryptTokens(s.cfg.SessionSecret, sessUser.ID, res.Token)
+		if err != nil {
+			slog.Error("encrypt health tokens failed", "err", err)
+			http.Redirect(w, r, "/#settings?health=error", http.StatusFound)
+			return
+		}
+		if err := s.store.UpsertHealthConnection(r.Context(), sessUser.ID, "google_health", enc, strings.Join(health.DefaultScopes, " ")); err != nil {
+			slog.Error("save health connection failed", "err", err)
+			http.Redirect(w, r, "/#settings?health=error", http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, "/#settings?health=connected", http.StatusFound)
+		return
+	}
+
+	user, err := s.store.AuthorizeAndUpsertOAuthUser(r.Context(), *res.Identity, res.InviteToken, s.cfg.AdminEmails)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotInvited):

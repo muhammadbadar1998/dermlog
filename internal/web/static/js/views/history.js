@@ -191,11 +191,11 @@ export async function renderHistoryView(container, { navigate }) {
     const filterCard = el('div', { class: 'card stack' },
       searchIn,
       el('div', { class: 'grid-2' },
-        el('div', { class: 'row', style: { flexWrap: 'nowrap' } }, fromIn, toIn),
-        el('div', { class: 'row', style: { flexWrap: 'nowrap' } }, swSel, swStateSel)
+        el('div', { class: 'grid-2', style: { gap: '8px' } }, fromIn, toIn),
+        el('div', { class: 'grid-2', style: { gap: '8px' } }, swSel, swStateSel)
       ),
+      el('div', { class: 'grid-2', style: { gap: '8px' } }, areaSel, sourceSel),
       el('div', { class: 'row-between' },
-        el('div', { class: 'row', style: { flex: '1', flexWrap: 'nowrap', maxWidth: '420px' } }, areaSel, sourceSel),
         countLabel,
         el('button', {
           type: 'button', class: 'btn btn-ghost btn-sm',
@@ -223,6 +223,9 @@ export async function renderHistoryView(container, { navigate }) {
     if (e.dryness_score !== null && e.dryness_score !== undefined) badges.push(el('span', { class: 'chip-badge' }, `Dry ${e.dryness_score}`));
     if (e.moisturizer_count > 0) badges.push(el('span', { class: 'chip-badge primary' }, `Moist ${e.moisturizer_count}×`));
     if (e.sleep_hours !== null && e.sleep_hours !== undefined) badges.push(el('span', { class: 'chip-badge' }, `Sleep ${e.sleep_hours}h`));
+    if (e.cycle_phase) badges.push(el('span', { class: 'chip-badge agent' }, `Cycle: ${e.cycle_phase}`));
+    if (e.resting_hr !== null && e.resting_hr !== undefined) badges.push(el('span', { class: 'chip-badge' }, `RHR ${e.resting_hr} bpm`));
+    if (e.hrv_ms !== null && e.hrv_ms !== undefined) badges.push(el('span', { class: 'chip-badge' }, `HRV ${e.hrv_ms} ms`));
     if (e.mood) badges.push(el('span', { class: 'chip-badge' }, e.mood));
 
     if (e.weather_temp_c !== null && e.weather_temp_c !== undefined || e.weather_humidity !== null && e.weather_humidity !== undefined) {

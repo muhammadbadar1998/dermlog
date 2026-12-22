@@ -206,7 +206,7 @@ func (s *Server) dispatchRPC(ctx context.Context, user *store.User, req rpcReque
 						"role": "user",
 						"content": map[string]any{
 							"type": "text",
-							"text": "Call get_user_context on DermLog first. Then ask me briefly: 'Hey! How's your skin and day going?' Ask about moisturizing, itch/redness/dryness, sleep, meds/substances, and any of my custom switches that are relevant. Once I answer, save it with log_eczema_entry (which automatically tags it as Agent Filled).",
+							"text": "Call get_user_context on DermLog first. Then ask me briefly: 'Hey! How's your skin and day going?' Skin severity scale is 1=clear/perfect to 10=severe flare. Ask casually about moisturizing, itch/redness/dryness, sleep, cycle phase/HRV/resting HR if relevant, meds/substances, and any of my custom switches. Everything is optional. Once I answer, save it with log_eczema_entry (which automatically tags it as Agent Filled).",
 						},
 					},
 				},

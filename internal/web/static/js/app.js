@@ -39,7 +39,7 @@ if (savedTheme === 'dark' || savedTheme === 'light') {
 const appRoot = document.getElementById('app');
 
 function parseRoute() {
-  const raw = (window.location.hash || '#log').replace(/^#\/?/, '');
+  const raw = (window.location.hash || '#log').replace(/^#\/?/, '').split('?')[0];
   const [name, param] = raw.split('/');
   if (['log', 'history', 'report', 'situations', 'settings', 'login'].includes(name)) {
     return { name, param: param ? decodeURIComponent(param) : '' };
