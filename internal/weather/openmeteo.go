@@ -13,6 +13,7 @@ import (
 const (
 	DefaultForecastBase = "https://api.open-meteo.com/v1"
 	DefaultGeoBase      = "https://geocoding-api.open-meteo.com/v1"
+	DefaultReverseBase  = "https://api.bigdatacloud.net/data/reverse-geocode-client"
 )
 
 // Location represents a geocoded city returned by Open-Meteo.
@@ -32,10 +33,12 @@ type Snapshot struct {
 	Summary  string  `json:"summary"`
 }
 
-// Client queries Open-Meteo (free, no API key required) for city search and weather.
+// Client queries Open-Meteo (free, no API key required) for city search and weather,
+// plus BigDataCloud's free client reverse-geocoding endpoint for browser geolocation.
 type Client struct {
 	forecastBase string
 	geoBase      string
+	reverseBase  string
 	httpClient   *http.Client
 }
 
@@ -53,8 +56,19 @@ func NewClient(forecastBase, geoBase string) *Client {
 	return &Client{
 		forecastBase: forecastBase,
 		geoBase:      geoBase,
+		reverseBase:  DefaultReverseBase,
 		httpClient:   &http.Client{Timeout: 3 * time.Second},
 	}
+}
+
+// SetReverseBase overrides the reverse-geocoding endpoint (useful in tests).
+func (c *Client) SetReverseBase(base string) {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		c.reverseBase = DefaultReverseBase
+		return
+	}
+	c.reverseBase = base
 }
 
 // SearchCities returns up to 5 city matches for query.
@@ -150,6 +164,61 @@ func (c *Client) FetchCurrent(ctx context.Context, lat, lon float64) (*Snapshot,
 		Humidity: hum,
 		Summary:  wmoSummary(raw.Current.Code),
 	}, nil
+}
+
+// ReverseGeocode turns approximate coordinates into a human-readable city/region label.
+// On network/API errors or an empty label, it falls back to formatted coordinates.
+func (c *Client) ReverseGeocode(ctx context.Context, lat, lon float64) (string, error) {
+	fallback := fmt.Sprintf("%.2f, %.2f", lat, lon)
+	base := c.reverseBase
+	if base == "" {
+		base = DefaultReverseBase
+	}
+	u := fmt.Sprintf("%s?latitude=%.4f&longitude=%.4f&localityLanguage=en", base, lat, lon)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return fallback, err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fallback, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fallback, fmt.Errorf("reverse geocode api returned %d", resp.StatusCode)
+	}
+
+	var raw struct {
+		City                 string `json:"city"`
+		Locality             string `json:"locality"`
+		PrincipalSubdivision string `json:"principalSubdivision"`
+		CountryName          string `json:"countryName"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return fallback, err
+	}
+
+	primary := strings.TrimSpace(raw.City)
+	if primary == "" {
+		primary = strings.TrimSpace(raw.Locality)
+	}
+	parts := make([]string, 0, 3)
+	seen := make(map[string]bool, 3)
+	for _, p := range []string{primary, strings.TrimSpace(raw.PrincipalSubdivision), strings.TrimSpace(raw.CountryName)} {
+		if p == "" {
+			continue
+		}
+		key := strings.ToLower(p)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		parts = append(parts, p)
+	}
+	if len(parts) == 0 {
+		return fallback, nil
+	}
+	return strings.Join(parts, ", "), nil
 }
 
 func wmoSummary(code int) string {

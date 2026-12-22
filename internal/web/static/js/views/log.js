@@ -7,7 +7,7 @@ import {
 const MOODS = ['Calm', 'Good', 'Okay', 'Tired', 'Stressed', 'Frustrated'];
 const SWATCH_COLORS = ['#2a6f5b', '#3a7ca5', '#7c5cbf', '#b84439', '#c47b27', '#2f8f83', '#8c5a3c', '#5f6862'];
 
-export async function renderLogView(container, { param, navigate }) {
+export async function renderLogView(container, { user, param, navigate }) {
   const editingId = param || '';
   const isEditing = Boolean(editingId);
 
@@ -18,6 +18,64 @@ export async function renderLogView(container, { param, navigate }) {
     ),
     isEditing ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => navigate('#history') }, 'Back to History') : null
   ));
+
+  if (!isEditing && user && !user.weather_city && !localStorage.getItem('dermlog-weather-prompt-dismissed') && navigator.geolocation) {
+    const promptBtn = el('button', {
+      type: 'button', class: 'btn btn-primary btn-sm',
+      onclick: () => {
+        promptBtn.disabled = true;
+        promptBtn.textContent = 'Locating…';
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            try {
+              const { latitude, longitude } = pos.coords;
+              const loc = await api.get(`/api/weather/reverse?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`);
+              const saved = await api.put('/api/me/preferences', {
+                weather_city: loc.label,
+                weather_lat: loc.latitude,
+                weather_lon: loc.longitude
+              });
+              Object.assign(user, saved.user);
+              promptCard.remove();
+              toast(`Weather location saved: ${loc.label}`, 'success');
+            } catch (err) {
+              promptBtn.disabled = false;
+              promptBtn.textContent = 'Use My Location';
+              toast(err.message || 'Could not save location', 'error');
+            }
+          },
+          (geoErr) => {
+            promptBtn.disabled = false;
+            promptBtn.textContent = 'Use My Location';
+            if (geoErr && geoErr.code === 1) {
+              toast('Location permission denied — you can set a city in Settings anytime.', 'error');
+            } else {
+              toast('Location unavailable — you can set a city in Settings anytime.', 'error');
+            }
+          },
+          { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 }
+        );
+      }
+    }, 'Use My Location');
+
+    const promptCard = el('div', { class: 'alert alert-info row-between', style: { flexWrap: 'wrap', gap: '10px' } },
+      el('div', {},
+        el('div', { style: { fontWeight: '600', fontSize: '13.5px' } }, 'Auto-tag local weather & humidity on your logs?'),
+        el('div', { style: { fontSize: '12px', opacity: '0.85' } }, 'Coordinates are rounded to ~1 km for privacy. You can change this anytime in Settings.')
+      ),
+      el('div', { class: 'row', style: { gap: '8px' } },
+        promptBtn,
+        el('button', {
+          type: 'button', class: 'btn btn-ghost btn-sm',
+          onclick: () => {
+            localStorage.setItem('dermlog-weather-prompt-dismissed', '1');
+            promptCard.remove();
+          }
+        }, 'Not now')
+      )
+    );
+    container.appendChild(promptCard);
+  }
 
   const loading = el('div', { class: 'card card-muted' }, 'Loading form…');
   container.appendChild(loading);

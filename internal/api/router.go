@@ -68,6 +68,7 @@ func NewServer(
 	mux.Handle("GET /api/me", authed(s.handleMe))
 	mux.Handle("PUT /api/me/preferences", authed(s.handleUpdatePreferences))
 	mux.Handle("GET /api/weather/search", authed(s.handleWeatherSearch))
+	mux.Handle("GET /api/weather/reverse", authed(s.handleWeatherReverse))
 
 	// Entries
 	mux.Handle("GET /api/entries", authed(s.handleListEntries))

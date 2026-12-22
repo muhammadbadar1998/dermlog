@@ -39,3 +39,37 @@ func TestOpenMeteoSearchAndCurrent(t *testing.T) {
 		t.Fatalf("unexpected weather snapshot: %+v", snap)
 	}
 }
+
+func TestReverseGeocodeAndFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("latitude") == "0.0000" {
+			http.Error(w, "boom", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("latitude") == "40.7100" {
+			_, _ = w.Write([]byte(`{"city":"","locality":"Manhattan","principalSubdivision":"New York","countryName":"United States"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"city":"Toronto","locality":"Toronto","principalSubdivision":"Ontario","countryName":"Canada"}`))
+	}))
+	defer srv.Close()
+
+	c := weather.NewClient(srv.URL, srv.URL)
+	c.SetReverseBase(srv.URL)
+
+	label, err := c.ReverseGeocode(context.Background(), 43.71, -79.42)
+	if err != nil || label != "Toronto, Ontario, Canada" {
+		t.Fatalf("unexpected reverse geocode label=%q err=%v", label, err)
+	}
+
+	label, err = c.ReverseGeocode(context.Background(), 40.71, -74.01)
+	if err != nil || label != "Manhattan, New York, United States" {
+		t.Fatalf("unexpected locality fallback label=%q err=%v", label, err)
+	}
+
+	label, err = c.ReverseGeocode(context.Background(), 0, 0)
+	if err == nil || label != "0.00, 0.00" {
+		t.Fatalf("expected error and coordinate fallback, got label=%q err=%v", label, err)
+	}
+}

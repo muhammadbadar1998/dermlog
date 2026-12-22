@@ -2,8 +2,11 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 
 	"dermlog/internal/auth"
 	"dermlog/internal/store"
@@ -120,4 +123,36 @@ func (s *Server) handleWeatherSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (s *Server) handleWeatherReverse(w http.ResponseWriter, r *http.Request) {
+	latStr := r.URL.Query().Get("lat")
+	lonStr := r.URL.Query().Get("lon")
+	lat, errLat := strconv.ParseFloat(latStr, 64)
+	lon, errLon := strconv.ParseFloat(lonStr, 64)
+	if errLat != nil || errLon != nil ||
+		math.IsNaN(lat) || math.IsInf(lat, 0) ||
+		math.IsNaN(lon) || math.IsInf(lon, 0) ||
+		lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		writeError(w, http.StatusBadRequest, "Invalid latitude or longitude")
+		return
+	}
+
+	// Round to ~1 km precision for privacy before reverse-geocoding or returning.
+	lat = math.Round(lat*100) / 100
+	lon = math.Round(lon*100) / 100
+
+	label := fmt.Sprintf("%.2f, %.2f", lat, lon)
+	if s.weather != nil {
+		if resolved, err := s.weather.ReverseGeocode(r.Context(), lat, lon); err != nil {
+			slog.Warn("weather reverse geocode failed", "err", err)
+		} else if resolved != "" {
+			label = resolved
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"label":     label,
+		"latitude":  lat,
+		"longitude": lon,
+	})
 }

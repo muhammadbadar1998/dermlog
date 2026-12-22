@@ -33,7 +33,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=(self)")
 		formAction := "'self'"
 		if strings.HasPrefix(r.URL.Path, "/oauth/") {
 			// Allow OAuth 2.1 consent POST to 302-redirect back to external agent redirect URIs.

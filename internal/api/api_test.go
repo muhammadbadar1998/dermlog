@@ -94,10 +94,13 @@ func doJSON(t *testing.T, client *http.Client, method, url string, body any, csr
 func TestAPIEndToEnd(t *testing.T) {
 	srv, client := newTestServer(t)
 
-	// Health check
+	// Health check + Permissions-Policy header allows geolocation=(self)
 	resp, err := client.Get(srv.URL + "/healthz")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz failed: resp=%v err=%v", resp, err)
+	}
+	if pp := resp.Header.Get("Permissions-Policy"); !strings.Contains(pp, "geolocation=(self)") {
+		t.Fatalf("expected Permissions-Policy to allow geolocation=(self), got %q", pp)
 	}
 	_ = resp.Body.Close()
 
@@ -333,6 +336,29 @@ func TestAPIEndToEnd(t *testing.T) {
 		t.Fatalf("revoke token failed: %v %v", delResp, err)
 	}
 	_ = delResp.Body.Close()
+
+	// Weather reverse-geocode rounding and validation
+	resp, err = client.Get(srv.URL + "/api/weather/reverse?lat=43.7123&lon=-79.4234")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("weather reverse failed: resp=%v err=%v", resp, err)
+	}
+	var revOut struct {
+		Label     string  `json:"label"`
+		Latitude  float64 `json:"latitude"`
+		Longitude float64 `json:"longitude"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&revOut)
+	_ = resp.Body.Close()
+	if revOut.Latitude != 43.71 || revOut.Longitude != -79.42 || revOut.Label != "43.71, -79.42" {
+		t.Fatalf("unexpected reverse geocode response: %+v", revOut)
+	}
+	for _, bad := range []string{"lat=999&lon=0", "lat=abc&lon=10", "lat=NaN&lon=10", "lat=10&lon=181"} {
+		r, err := client.Get(srv.URL + "/api/weather/reverse?" + bad)
+		if err != nil || r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got resp=%v err=%v", bad, r, err)
+		}
+		_ = r.Body.Close()
+	}
 
 	// Static PWA files served
 	for _, path := range []string{"/", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png", "/js/views/report.js"} {
