@@ -119,4 +119,18 @@ func TestInsightsLagAndSwitchCombinations(t *testing.T) {
 	if !foundDairy {
 		t.Fatal("Dairy switch missing from ranking")
 	}
+
+	// Humidity filter (seed one dry day and match max_humidity=40)
+	dryHum := 32
+	if _, err := st.CreateEntry(ctx, user.ID, store.EntryInput{
+		LoggedAt: "2026-12-05T18:00:00Z", LocalDate: "2026-12-05",
+		Notes: "Dry winter air", SkinScore: intPtr(3), WeatherHumidity: &dryHum,
+	}); err != nil {
+		t.Fatalf("seed dry day: %v", err)
+	}
+	maxH := 40
+	dryRes, err := st.AnalyzeSituation(ctx, user.ID, store.AnalyzeRequest{MaxHumidity: &maxH})
+	if err != nil || dryRes.Matched.Days != 1 || dryRes.Matched.AvgSkinScore == nil || *dryRes.Matched.AvgSkinScore != 3 {
+		t.Fatalf("unexpected max_humidity result: %+v err=%v", dryRes, err)
+	}
 }

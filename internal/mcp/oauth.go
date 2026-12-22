@@ -17,6 +17,7 @@ import (
 	"dermlog/internal/auth"
 	"dermlog/internal/config"
 	"dermlog/internal/store"
+	"dermlog/internal/weather"
 )
 
 const (
@@ -27,13 +28,14 @@ const (
 // Server serves both the MCP Streamable HTTP endpoint (/mcp) and the OAuth 2.1
 // authorization endpoints required by remote MCP clients (Gemini, Claude, ChatGPT, etc.).
 type Server struct {
-	cfg   *config.Config
-	store *store.Store
+	cfg     *config.Config
+	store   *store.Store
+	weather *weather.Client
 }
 
 // NewServer constructs a new MCP + OAuth 2.1 server.
-func NewServer(cfg *config.Config, st *store.Store) *Server {
-	return &Server{cfg: cfg, store: st}
+func NewServer(cfg *config.Config, st *store.Store, wc *weather.Client) *Server {
+	return &Server{cfg: cfg, store: st, weather: wc}
 }
 
 func (s *Server) setCORS(w http.ResponseWriter) {

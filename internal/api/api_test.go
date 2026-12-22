@@ -32,10 +32,11 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client) {
 		DBPath:         filepath.Join(dir, "api.db"),
 		BaseURL:        "http://localhost:8080",
 		CookieSecure:   false,
-		SessionSecret:  bytes.Repeat([]byte("a"), 32),
-		AdminEmails:    map[string]bool{"admin@localhost.test": true},
-		FirstAdminEmail: "admin@localhost.test",
-		DevAuthEnabled: true,
+		SessionSecret:      bytes.Repeat([]byte("a"), 32),
+		PhotoEncryptionKey: bytes.Repeat([]byte("k"), 32),
+		AdminEmails:        map[string]bool{"admin@localhost.test": true},
+		FirstAdminEmail:    "admin@localhost.test",
+		DevAuthEnabled:     true,
 	}
 
 	database, err := db.Open(cfg.DBPath)
@@ -45,7 +46,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client) {
 	t.Cleanup(func() { _ = database.Close() })
 
 	st := store.New(database.SQL)
-	ps, err := photos.NewStorage(cfg.UploadsDir)
+	ps, err := photos.NewStorage(cfg.UploadsDir, cfg.PhotoEncryptionKey)
 	if err != nil {
 		t.Fatalf("photo storage: %v", err)
 	}
@@ -54,7 +55,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client) {
 		t.Fatalf("web assets: %v", err)
 	}
 
-	handler := api.NewServer(cfg, database, st, ps, auth.NewOAuthService(cfg), webFS)
+	handler := api.NewServer(cfg, database, st, ps, auth.NewOAuthService(cfg), nil, webFS)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
@@ -196,16 +197,51 @@ func TestAPIEndToEnd(t *testing.T) {
 	_ = json.NewDecoder(upResp.Body).Decode(&phOut)
 	_ = upResp.Body.Close()
 
-	// Fetch photo back and verify exact PNG bytes
+	// Fetch photo back and verify it decrypts to a valid PNG
 	phResp, err := client.Get(srv.URL + phOut.Photo.URL)
 	if err != nil || phResp.StatusCode != http.StatusOK {
 		t.Fatalf("get photo failed: %v %v", phResp, err)
 	}
 	phBytes, _ := io.ReadAll(phResp.Body)
 	_ = phResp.Body.Close()
-	if !bytes.Equal(phBytes, tinyPNG) {
-		t.Fatalf("fetched photo bytes mismatch")
+	if !bytes.HasPrefix(phBytes, []byte("\x89PNG")) {
+		t.Fatalf("expected valid decrypted PNG bytes")
 	}
+
+	// List photos & update body area tag
+	resp, err = client.Get(srv.URL + "/api/photos")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("list photos failed: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	resp = doJSON(t, client, http.MethodPatch, srv.URL+"/api/photos/"+phOut.Photo.ID, map[string]string{
+		"body_area": "Hands",
+		"caption":   "Day 1 baseline",
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch photo failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Save weather location preference
+	lat, lon := 43.7, -79.42
+	resp = doJSON(t, client, http.MethodPut, srv.URL+"/api/me/preferences", map[string]any{
+		"weather_city": "Toronto, Ontario, Canada",
+		"weather_lat":  lat,
+		"weather_lon":  lon,
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update preferences failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Period summary endpoint
+	resp, err = client.Get(srv.URL + "/api/entries/summary?days=14")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get summary failed: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
 
 	// Analyze situation
 	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/insights/analyze", map[string]any{
@@ -299,7 +335,7 @@ func TestAPIEndToEnd(t *testing.T) {
 	_ = delResp.Body.Close()
 
 	// Static PWA files served
-	for _, path := range []string{"/", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png"} {
+	for _, path := range []string{"/", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png", "/js/views/report.js"} {
 		r, err := client.Get(srv.URL + path)
 		if err != nil || r.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s failed: %v %v", path, r, err)

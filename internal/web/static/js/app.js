@@ -3,6 +3,7 @@ import { el, clear, svgIcon } from './dom.js';
 import { renderLoginView } from './views/login.js';
 import { renderLogView } from './views/log.js';
 import { renderHistoryView } from './views/history.js';
+import { renderReportView } from './views/report.js';
 import { renderSituationsView } from './views/situations.js';
 import { renderSettingsView } from './views/settings.js';
 
@@ -40,7 +41,7 @@ const appRoot = document.getElementById('app');
 function parseRoute() {
   const raw = (window.location.hash || '#log').replace(/^#\/?/, '');
   const [name, param] = raw.split('/');
-  if (['log', 'history', 'situations', 'settings', 'login'].includes(name)) {
+  if (['log', 'history', 'report', 'situations', 'settings', 'login'].includes(name)) {
     return { name, param: param ? decodeURIComponent(param) : '' };
   }
   return { name: 'log', param: '' };
@@ -133,6 +134,8 @@ async function render() {
     await renderLogView(mainArea, ctx);
   } else if (route.name === 'history') {
     await renderHistoryView(mainArea, ctx);
+  } else if (route.name === 'report') {
+    await renderReportView(mainArea, ctx);
   } else if (route.name === 'situations') {
     await renderSituationsView(mainArea, ctx);
   } else if (route.name === 'settings') {

@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -13,6 +12,36 @@ import (
 	"dermlog/internal/photos"
 	"dermlog/internal/store"
 )
+
+func (s *Server) handleListPhotos(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	bodyArea := r.URL.Query().Get("body_area")
+	list, err := s.store.ListUserPhotos(r.Context(), u.ID, bodyArea)
+	if err != nil {
+		handleStoreErr(w, err, "list photos")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"photos": list})
+}
+
+func (s *Server) handleUpdatePhoto(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	photoID := r.PathValue("id")
+	var body struct {
+		BodyArea string `json:"body_area"`
+		Caption  string `json:"caption"`
+	}
+	if err := decodeJSON(w, r, 64<<10, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	meta, err := s.store.UpdatePhotoMeta(r.Context(), u.ID, photoID, body.BodyArea, body.Caption)
+	if err != nil {
+		handleStoreErr(w, err, "update photo metadata")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"photo": meta})
+}
 
 func (s *Server) handleUploadPhoto(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
@@ -84,20 +113,20 @@ func (s *Server) handleGetPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	f, err := s.photos.Open(meta.StoredPath)
+	data, err := s.photos.ReadDecrypted(u.ID, meta.StoredPath)
 	if err != nil {
-		slog.Error("open photo file", "photo_id", photoID, "err", err)
+		slog.Error("read/decrypt photo file", "photo_id", photoID, "err", err)
 		writeError(w, http.StatusNotFound, "Photo file not found")
 		return
 	}
-	defer f.Close()
 
 	w.Header().Set("Content-Type", meta.MimeType)
-	w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, f)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) handleDeletePhoto(w http.ResponseWriter, r *http.Request) {

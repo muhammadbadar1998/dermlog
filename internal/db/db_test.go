@@ -52,8 +52,26 @@ func TestOpenMigrateIdempotentAndPragmas(t *testing.T) {
 	if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("query schema_migrations: %v", err)
 	}
-	if count != 3 {
-		t.Fatalf("expected 3 applied migrations, got %d", count)
+	if count != 4 {
+		t.Fatalf("expected 4 applied migrations, got %d", count)
+	}
+
+	// Verify migration 4 added weather columns.
+	for _, check := range []struct{ tbl, col string }{
+		{"users", "weather_city"},
+		{"users", "weather_lat"},
+		{"users", "weather_lon"},
+		{"entries", "weather_temp_c"},
+		{"entries", "weather_humidity"},
+		{"entries", "weather_summary"},
+	} {
+		var exists int
+		if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?", check.tbl, check.col).Scan(&exists); err != nil {
+			t.Fatalf("check %s.%s: %v", check.tbl, check.col, err)
+		}
+		if exists != 1 {
+			t.Fatalf("expected column %s.%s to exist", check.tbl, check.col)
+		}
 	}
 
 	// Verify migration 2 added entries.source defaulting to 'manual'.

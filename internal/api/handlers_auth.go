@@ -87,3 +87,37 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"user": u})
 }
+
+func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	var body struct {
+		WeatherCity string   `json:"weather_city"`
+		WeatherLat  *float64 `json:"weather_lat"`
+		WeatherLon  *float64 `json:"weather_lon"`
+	}
+	if err := decodeJSON(w, r, 64<<10, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	updated, err := s.store.UpdateUserWeatherLocation(r.Context(), u.ID, body.WeatherCity, body.WeatherLat, body.WeatherLon)
+	if err != nil {
+		handleStoreErr(w, err, "update user preferences")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": updated})
+}
+
+func (s *Server) handleWeatherSearch(w http.ResponseWriter, r *http.Request) {
+	if s.weather == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		return
+	}
+	q := r.URL.Query().Get("q")
+	results, err := s.weather.SearchCities(r.Context(), q)
+	if err != nil {
+		slog.Warn("weather city search failed", "err", err)
+		writeError(w, http.StatusBadGateway, "Could not search cities right now")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}

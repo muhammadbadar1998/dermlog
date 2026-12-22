@@ -39,7 +39,7 @@ func setupMCPServer(t *testing.T) (*httptest.Server, *store.Store, *config.Confi
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	st := store.New(database.SQL)
-	m := mcp.NewServer(cfg, st)
+	m := mcp.NewServer(cfg, st, nil)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", m.HandleProtectedResourceMetadata)

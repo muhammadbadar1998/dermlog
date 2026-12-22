@@ -254,4 +254,13 @@ func TestEntriesSwitchesScanBulkTagAndExport(t *testing.T) {
 	if err != nil || len(payload.Entries) != 2 || len(payload.Switches) != 1 {
 		t.Fatalf("unexpected json export: %+v err=%v", payload, err)
 	}
+
+	// Period summary (all time)
+	sum, err := st.GetPeriodSummary(ctx, user.ID, 0)
+	if err != nil || sum.TotalEntries != 2 || sum.LoggedDays != 1 {
+		t.Fatalf("unexpected period summary: %+v err=%v", sum, err)
+	}
+	if sum.AvgMoisturizerPerDay == nil || *sum.AvgMoisturizerPerDay != 3 {
+		t.Fatalf("expected 3 avg moisturizer/day, got %v", sum.AvgMoisturizerPerDay)
+	}
 }

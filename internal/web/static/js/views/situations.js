@@ -26,6 +26,7 @@ export async function renderSituationsView(container, { navigate }) {
     minMoisturizer: '',
     minSleep: '',
     maxSleep: '',
+    maxHumidity: '',
     medication: '',
     substance: '',
     bodyArea: '',
@@ -93,6 +94,7 @@ export async function renderSituationsView(container, { navigate }) {
         min_moisturizer: exploreState.minMoisturizer !== '' ? Number(exploreState.minMoisturizer) : null,
         min_sleep: exploreState.minSleep !== '' ? Number(exploreState.minSleep) : null,
         max_sleep: exploreState.maxSleep !== '' ? Number(exploreState.maxSleep) : null,
+        max_humidity: exploreState.maxHumidity !== '' ? Number(exploreState.maxHumidity) : null,
         medication: exploreState.medication,
         substance: exploreState.substance,
         body_area: exploreState.bodyArea,
@@ -173,6 +175,10 @@ export async function renderSituationsView(container, { navigate }) {
       type: 'number', class: 'input', min: '0', max: '24', step: '0.5', placeholder: 'e.g. 6', value: exploreState.maxSleep,
       onchange: () => { exploreState.maxSleep = maxSleepIn.value; runAnalyze(); }
     });
+    const maxHumIn = el('input', {
+      type: 'number', class: 'input', min: '0', max: '100', placeholder: 'e.g. 40 (dry air)', value: exploreState.maxHumidity,
+      onchange: () => { exploreState.maxHumidity = maxHumIn.value; runAnalyze(); }
+    });
     const kwTextIn = el('input', {
       type: 'text', class: 'input', placeholder: 'Any word in notes…', value: exploreState.keyword,
       onchange: () => { exploreState.keyword = kwTextIn.value.trim(); runAnalyze(); }
@@ -202,6 +208,7 @@ export async function renderSituationsView(container, { navigate }) {
             exploreState.switchFilters = {};
             exploreState.minMoisturizer = ''; minMoistIn.value = '';
             exploreState.maxSleep = ''; maxSleepIn.value = '';
+            exploreState.maxHumidity = ''; maxHumIn.value = '';
             exploreState.keyword = ''; kwTextIn.value = '';
             exploreState.bodyArea = ''; areaIn.value = '';
             exploreState.substance = ''; subIn.value = '';
@@ -223,6 +230,7 @@ export async function renderSituationsView(container, { navigate }) {
       el('div', { class: 'grid-2' },
         el('div', { class: 'field' }, el('label', {}, 'Min moisturizations/day'), minMoistIn),
         el('div', { class: 'field' }, el('label', {}, 'Max sleep hours'), maxSleepIn),
+        el('div', { class: 'field' }, el('label', {}, 'Max humidity (%)'), maxHumIn),
         el('div', { class: 'field' }, el('label', {}, 'Keyword in notes'), kwTextIn),
         el('div', { class: 'field' }, el('label', {}, 'Body area'), areaIn),
         el('div', { class: 'field' }, el('label', {}, 'Substance contains'), subIn),

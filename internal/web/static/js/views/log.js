@@ -25,16 +25,19 @@ export async function renderLogView(container, { param, navigate }) {
   let suggestions = { body_areas: [], medications: [], substances: [], moisturizer_notes: [] };
   let switches = [];
   let existing = null;
+  let latestEntry = null;
 
   try {
-    const [sugRes, swRes, entRes] = await Promise.all([
+    const [sugRes, swRes, entRes, sumRes] = await Promise.all([
       api.get('/api/entries/suggestions'),
       api.get('/api/switches'),
-      isEditing ? api.get(`/api/entries/${encodeURIComponent(editingId)}`) : Promise.resolve(null)
+      isEditing ? api.get(`/api/entries/${encodeURIComponent(editingId)}`) : Promise.resolve(null),
+      !isEditing ? api.get('/api/entries/summary?days=14').catch(() => null) : Promise.resolve(null)
     ]);
     suggestions = sugRes || suggestions;
     switches = (swRes && swRes.switches) || [];
     existing = entRes ? entRes.entry : null;
+    latestEntry = sumRes && sumRes.latest_entry ? sumRes.latest_entry : null;
   } catch (err) {
     loading.textContent = `Could not load form: ${err.message}`;
     return;
@@ -64,6 +67,55 @@ export async function renderLogView(container, { param, navigate }) {
     existingPhotos: existing ? [...existing.photos] : [],
     pendingFiles: [] // { file, previewUrl }
   };
+
+  // Quick 1-tap baseline shortcuts when creating a new entry
+  if (!isEditing) {
+    const quickBar = el('div', { class: 'card row-between', style: { padding: '12px 14px' } },
+      el('span', { class: 'card-muted', style: { fontSize: '12.5px', fontWeight: '600' } }, 'Quick fill:'),
+      el('div', { class: 'row' },
+        el('button', {
+          type: 'button', class: 'btn btn-sm',
+          onclick: async () => {
+            const base = latestEntry || {};
+            try {
+              await api.post('/api/entries', {
+                logged_at: combineLocalDateTime(state.localDate, state.localTime),
+                local_date: state.localDate,
+                notes: 'Calm day, same routine as usual.',
+                skin_score: 8,
+                itch_score: 1,
+                moisturizer_count: base.moisturizer_count || 2,
+                moisturizer_notes: base.moisturizer_notes || '',
+                medications: base.medications || [],
+                body_areas: [],
+                switches: base.switches || {},
+                source: 'manual'
+              });
+              toast('Logged calm day!', 'success');
+              navigate('#history');
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          }
+        }, 'Calm Day · Same Routine'),
+        latestEntry ? el('button', {
+          type: 'button', class: 'btn btn-sm',
+          onclick: () => {
+            state.moisturizerCount = latestEntry.moisturizer_count || 0;
+            state.moisturizerNotes = latestEntry.moisturizer_notes || '';
+            state.medications = new Set(latestEntry.medications || []);
+            state.substances = new Set(latestEntry.substances || []);
+            state.switches = { ...(latestEntry.switches || {}) };
+            moistCountEl.textContent = String(state.moisturizerCount);
+            moistNoteInput.value = state.moisturizerNotes;
+            renderSwitches();
+            toast('Copied routine from last log — review and save');
+          }
+        }, 'Copy Last Routine') : null
+      )
+    );
+    container.appendChild(quickBar);
+  }
 
   // --- Free text & timestamp card ---
   const dateInput = el('input', {
@@ -451,13 +503,24 @@ export async function renderLogView(container, { param, navigate }) {
     }
   });
 
+  const photoAreaSel = el('select', {
+    class: 'select',
+    style: { width: 'auto', padding: '6px 10px', fontSize: '13px' }
+  },
+    el('option', { value: '' }, 'Photo body area (optional)'),
+    ...(suggestions.body_areas || []).map((a) => el('option', { value: a }, a))
+  );
+
   const photosCard = el('div', { class: 'card stack' },
     el('div', { class: 'card-title' },
       el('span', {}, 'Photos (optional)'),
-      el('button', { type: 'button', class: 'btn btn-sm', onclick: () => fileInput.click() }, 'Add Photo')
+      el('div', { class: 'row' },
+        photoAreaSel,
+        el('button', { type: 'button', class: 'btn btn-sm', onclick: () => fileInput.click() }, 'Add Photo')
+      )
     ),
     fileInput,
-    el('div', { class: 'card-muted', style: { fontSize: '12px' } }, 'JPEG, PNG, or WebP up to 10 MB each. Stored privately on your server.'),
+    el('div', { class: 'card-muted', style: { fontSize: '12px' } }, 'JPEG, PNG, or WebP up to 10 MB. EXIF/GPS metadata stripped & encrypted with AES-256-GCM at rest.'),
     photoGrid
   );
 
@@ -494,7 +557,7 @@ export async function renderLogView(container, { param, navigate }) {
         const savedEntry = res.entry;
 
         for (const pf of state.pendingFiles) {
-          await api.uploadPhoto(savedEntry.id, pf.file);
+          await api.uploadPhoto(savedEntry.id, pf.file, '', photoAreaSel.value || '');
           URL.revokeObjectURL(pf.previewUrl);
         }
         state.pendingFiles = [];

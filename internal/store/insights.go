@@ -17,6 +17,7 @@ type AnalyzeRequest struct {
 	MaxMoisturizer        *int              `json:"max_moisturizer"`
 	MinSleep              *float64          `json:"min_sleep"`
 	MaxSleep              *float64          `json:"max_sleep"`
+	MaxHumidity           *int              `json:"max_humidity"`
 	Medication            string            `json:"medication"`
 	Substance             string            `json:"substance"`
 	BodyArea              string            `json:"body_area"`
@@ -99,6 +100,8 @@ type daySummary struct {
 	moisturizerSum  int
 	sleepSum        float64
 	sleepCount      int
+	humiditySum     float64
+	humidityCount   int
 	skinSum         float64
 	skinCount       int
 	itchSum         float64
@@ -156,6 +159,14 @@ func (d *daySummary) avgSleep() *float64 {
 	return &v
 }
 
+func (d *daySummary) avgHumidity() *float64 {
+	if d.humidityCount == 0 {
+		return nil
+	}
+	v := d.humiditySum / float64(d.humidityCount)
+	return &v
+}
+
 func (d *daySummary) hasOutcome() bool {
 	return d.skinCount > 0 || d.itchCount > 0 || d.rednessCount > 0 || d.drynessCount > 0
 }
@@ -194,6 +205,10 @@ func aggregateDays(entries []Entry, switches []Switch) (map[string]*daySummary, 
 		if e.SleepHours != nil {
 			d.sleepSum += *e.SleepHours
 			d.sleepCount++
+		}
+		if e.WeatherHumidity != nil {
+			d.humiditySum += float64(*e.WeatherHumidity)
+			d.humidityCount++
 		}
 		if e.SkinScore != nil {
 			d.skinSum += float64(*e.SkinScore)
@@ -308,6 +323,12 @@ func dayMatchesRequest(d *daySummary, req AnalyzeRequest) bool {
 	if req.MaxSleep != nil {
 		sl := d.avgSleep()
 		if sl == nil || *sl > *req.MaxSleep {
+			return false
+		}
+	}
+	if req.MaxHumidity != nil {
+		hum := d.avgHumidity()
+		if hum == nil || *hum > float64(*req.MaxHumidity) {
 			return false
 		}
 	}

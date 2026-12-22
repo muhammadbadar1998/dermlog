@@ -17,6 +17,7 @@ import (
 	"dermlog/internal/db"
 	"dermlog/internal/photos"
 	"dermlog/internal/store"
+	"dermlog/internal/weather"
 	"dermlog/internal/web"
 )
 
@@ -41,7 +42,7 @@ func main() {
 		slog.Warn("prune expired sessions", "err", err)
 	}
 
-	photoStore, err := photos.NewStorage(cfg.UploadsDir)
+	photoStore, err := photos.NewStorage(cfg.UploadsDir, cfg.PhotoEncryptionKey)
 	if err != nil {
 		slog.Error("init photo storage", "err", err)
 		_ = database.Close()
@@ -49,6 +50,7 @@ func main() {
 	}
 
 	oauthSvc := auth.NewOAuthService(cfg)
+	weatherClient := weather.NewClient("", "")
 
 	webFS, err := web.Assets(cfg.WebDir)
 	if err != nil {
@@ -57,7 +59,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler := api.NewServer(cfg, database, st, photoStore, oauthSvc, webFS)
+	handler := api.NewServer(cfg, database, st, photoStore, oauthSvc, weatherClient, webFS)
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	srv := &http.Server{
 		Addr:              addr,

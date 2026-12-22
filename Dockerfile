@@ -5,7 +5,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dermlog ./cmd/server
+RUN CGO_ENABLED=0 go vet ./... \
+ && CGO_ENABLED=0 go test ./... \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dermlog ./cmd/server
 
 FROM litestream/litestream:0.3 AS litestream
 

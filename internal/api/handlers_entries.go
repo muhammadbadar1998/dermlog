@@ -80,12 +80,38 @@ func (s *Server) handleGetEntry(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
 }
 
+func (s *Server) handleGetSummary(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	days := 14
+	if v := parseOptionalInt(r.URL.Query().Get("days")); v != nil {
+		days = *v
+	}
+	sum, err := s.store.GetPeriodSummary(r.Context(), u.ID, days)
+	if err != nil {
+		handleStoreErr(w, err, "get period summary")
+		return
+	}
+	writeJSON(w, http.StatusOK, sum)
+}
+
 func (s *Server) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
 	var in store.EntryInput
 	if err := decodeJSON(w, r, 1<<20, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
 		return
+	}
+	// Auto-tag local weather & humidity if user saved a city and none were supplied.
+	if s.weather != nil && in.WeatherTempC == nil && in.WeatherHumidity == nil && u.WeatherLat != nil && u.WeatherLon != nil {
+		if snap, err := s.weather.FetchCurrent(r.Context(), *u.WeatherLat, *u.WeatherLon); err == nil && snap != nil {
+			t := snap.TempC
+			h := snap.Humidity
+			in.WeatherTempC = &t
+			in.WeatherHumidity = &h
+			in.WeatherSummary = snap.Summary
+		} else if err != nil {
+			slog.Warn("weather fetch skipped", "user_id", u.ID, "err", err)
+		}
 	}
 	entry, err := s.store.CreateEntry(r.Context(), u.ID, in)
 	if err != nil {

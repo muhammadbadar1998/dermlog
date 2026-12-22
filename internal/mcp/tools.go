@@ -125,6 +125,7 @@ func toolDefinitions() []map[string]any {
 					"max_moisturizer":         map[string]any{"type": "integer"},
 					"min_sleep":               map[string]any{"type": "number"},
 					"max_sleep":               map[string]any{"type": "number"},
+					"max_humidity":            map[string]any{"type": "integer", "description": "Match dry-air days at or below this relative humidity %."},
 					"medication":              map[string]any{"type": "string"},
 					"substance":               map[string]any{"type": "string"},
 					"body_area":               map[string]any{"type": "string"},
@@ -168,11 +169,14 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 		if err != nil {
 			return err.Error(), true
 		}
+		summary14d, _ := s.store.GetPeriodSummary(ctx, user.ID, 14)
 		return mustJSON(map[string]any{
 			"today_utc":      time.Now().UTC().Format("2006-01-02"),
+			"weather_city":   user.WeatherCity,
 			"switches":       switches,
 			"suggestions":    sug,
 			"recent_entries": recent,
+			"summary_14d":    summary14d,
 		}), false
 
 	case "log_eczema_entry":
@@ -183,6 +187,15 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 		switches, err := s.store.ListSwitches(ctx, user.ID, true)
 		if err != nil {
 			return err.Error(), true
+		}
+		if s.weather != nil && in.WeatherTempC == nil && in.WeatherHumidity == nil && user.WeatherLat != nil && user.WeatherLon != nil {
+			if snap, err := s.weather.FetchCurrent(ctx, *user.WeatherLat, *user.WeatherLon); err == nil && snap != nil {
+				t := snap.TempC
+				h := snap.Humidity
+				in.WeatherTempC = &t
+				in.WeatherHumidity = &h
+				in.WeatherSummary = snap.Summary
+			}
 		}
 		in.Switches = resolveSwitchStates(in.Switches, switches)
 		in.Source = "agent"

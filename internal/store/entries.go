@@ -46,6 +46,9 @@ type Entry struct {
 	Switches         map[string]int `json:"switches"` // switch_id -> 0|1
 	Photos           []Photo        `json:"photos"`
 	Source           string         `json:"source"`
+	WeatherTempC     *float64       `json:"weather_temp_c"`
+	WeatherHumidity  *int           `json:"weather_humidity"`
+	WeatherSummary   string         `json:"weather_summary"`
 	CreatedAt        string         `json:"created_at"`
 	UpdatedAt        string         `json:"updated_at"`
 }
@@ -69,6 +72,9 @@ type EntryInput struct {
 	BodyAreas        []string       `json:"body_areas"`
 	Switches         map[string]int `json:"switches"`
 	Source           string         `json:"source"`
+	WeatherTempC     *float64       `json:"weather_temp_c"`
+	WeatherHumidity  *int           `json:"weather_humidity"`
+	WeatherSummary   string         `json:"weather_summary"`
 }
 
 // EntryFilter controls listing/searching entries.
@@ -154,6 +160,10 @@ func validateEntryInput(in *EntryInput) error {
 	in.Medications = cleanStringSlice(in.Medications)
 	in.Substances = cleanStringSlice(in.Substances)
 	in.BodyAreas = cleanStringSlice(in.BodyAreas)
+	in.WeatherSummary = strings.TrimSpace(in.WeatherSummary)
+	if in.WeatherHumidity != nil && (*in.WeatherHumidity < 0 || *in.WeatherHumidity > 100) {
+		in.WeatherHumidity = nil
+	}
 	in.Source = normalizeEntrySource(in.Source, false)
 	return nil
 }
@@ -198,12 +208,14 @@ func (s *Store) CreateEntry(ctx context.Context, userID string, in EntryInput) (
 			id, user_id, logged_at, local_date, notes,
 			skin_score, itch_score, redness_score, dryness_score,
 			moisturizer_count, moisturizer_notes, sleep_hours, sleep_quality, mood,
-			medications_json, substances_json, body_areas_json, source, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			medications_json, substances_json, body_areas_json, source,
+			weather_temp_c, weather_humidity, weather_summary, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entryID, userID, in.LoggedAt, in.LocalDate, in.Notes,
 		nullableInt(in.SkinScore), nullableInt(in.ItchScore), nullableInt(in.RednessScore), nullableInt(in.DrynessScore),
 		in.MoisturizerCount, in.MoisturizerNotes, nullableFloat(in.SleepHours), nullableInt(in.SleepQuality), in.Mood,
-		encodeStringSlice(in.Medications), encodeStringSlice(in.Substances), encodeStringSlice(in.BodyAreas), in.Source, now, now,
+		encodeStringSlice(in.Medications), encodeStringSlice(in.Substances), encodeStringSlice(in.BodyAreas), in.Source,
+		nullableFloat(in.WeatherTempC), nullableInt(in.WeatherHumidity), in.WeatherSummary, now, now,
 	); err != nil {
 		return nil, err
 	}
@@ -244,13 +256,18 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, entryID string, in Entr
 			moisturizer_count = ?, moisturizer_notes = ?, sleep_hours = ?, sleep_quality = ?, mood = ?,
 			medications_json = ?, substances_json = ?, body_areas_json = ?,
 			source = CASE WHEN ? <> '' THEN ? ELSE source END,
+			weather_temp_c = COALESCE(?, weather_temp_c),
+			weather_humidity = COALESCE(?, weather_humidity),
+			weather_summary = CASE WHEN ? <> '' THEN ? ELSE weather_summary END,
 			updated_at = ?
 		WHERE id = ? AND user_id = ?`,
 		in.LoggedAt, in.LocalDate, in.Notes,
 		nullableInt(in.SkinScore), nullableInt(in.ItchScore), nullableInt(in.RednessScore), nullableInt(in.DrynessScore),
 		in.MoisturizerCount, in.MoisturizerNotes, nullableFloat(in.SleepHours), nullableInt(in.SleepQuality), in.Mood,
 		encodeStringSlice(in.Medications), encodeStringSlice(in.Substances), encodeStringSlice(in.BodyAreas),
-		explicitSource, explicitSource, now,
+		explicitSource, explicitSource,
+		nullableFloat(in.WeatherTempC), nullableInt(in.WeatherHumidity), in.WeatherSummary, in.WeatherSummary,
+		now,
 		entryID, userID,
 	)
 	if err != nil {
@@ -308,7 +325,8 @@ func (s *Store) GetEntry(ctx context.Context, userID, entryID string) (*Entry, e
 		SELECT id, user_id, logged_at, local_date, notes,
 		       skin_score, itch_score, redness_score, dryness_score,
 		       moisturizer_count, moisturizer_notes, sleep_hours, sleep_quality, mood,
-		       medications_json, substances_json, body_areas_json, source, created_at, updated_at
+		       medications_json, substances_json, body_areas_json, source,
+		       weather_temp_c, weather_humidity, weather_summary, created_at, updated_at
 		FROM entries WHERE id = ? AND user_id = ?`,
 		entryID, userID,
 	))
@@ -439,7 +457,8 @@ func (s *Store) ListEntries(ctx context.Context, userID string, f EntryFilter) (
 		SELECT e.id, e.user_id, e.logged_at, e.local_date, e.notes,
 		       e.skin_score, e.itch_score, e.redness_score, e.dryness_score,
 		       e.moisturizer_count, e.moisturizer_notes, e.sleep_hours, e.sleep_quality, e.mood,
-		       e.medications_json, e.substances_json, e.body_areas_json, e.source, e.created_at, e.updated_at
+		       e.medications_json, e.substances_json, e.body_areas_json, e.source,
+		       e.weather_temp_c, e.weather_humidity, e.weather_summary, e.created_at, e.updated_at
 		FROM entries e
 		WHERE `+whereSQL+`
 		ORDER BY e.logged_at DESC, e.created_at DESC
@@ -473,7 +492,8 @@ func (s *Store) ListAllEntriesForUser(ctx context.Context, userID string) ([]Ent
 		SELECT id, user_id, logged_at, local_date, notes,
 		       skin_score, itch_score, redness_score, dryness_score,
 		       moisturizer_count, moisturizer_notes, sleep_hours, sleep_quality, mood,
-		       medications_json, substances_json, body_areas_json, source, created_at, updated_at
+		       medications_json, substances_json, body_areas_json, source,
+		       weather_temp_c, weather_humidity, weather_summary, created_at, updated_at
 		FROM entries
 		WHERE user_id = ?
 		ORDER BY logged_at ASC, created_at ASC`, userID)
@@ -562,14 +582,15 @@ func (s *Store) attachEntryRelations(ctx context.Context, entries []Entry) error
 
 func scanEntryRow(row interface{ Scan(...any) error }) (*Entry, error) {
 	var e Entry
-	var skin, itch, redness, dryness, sleepQual sql.NullInt64
-	var sleepHours sql.NullFloat64
+	var skin, itch, redness, dryness, sleepQual, wHum sql.NullInt64
+	var sleepHours, wTemp sql.NullFloat64
 	var medsJSON, subsJSON, areasJSON string
 	if err := row.Scan(
 		&e.ID, &e.UserID, &e.LoggedAt, &e.LocalDate, &e.Notes,
 		&skin, &itch, &redness, &dryness,
 		&e.MoisturizerCount, &e.MoisturizerNotes, &sleepHours, &sleepQual, &e.Mood,
-		&medsJSON, &subsJSON, &areasJSON, &e.Source, &e.CreatedAt, &e.UpdatedAt,
+		&medsJSON, &subsJSON, &areasJSON, &e.Source,
+		&wTemp, &wHum, &e.WeatherSummary, &e.CreatedAt, &e.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -579,6 +600,8 @@ func scanEntryRow(row interface{ Scan(...any) error }) (*Entry, error) {
 	e.DrynessScore = fromNullInt(dryness)
 	e.SleepHours = fromNullFloat(sleepHours)
 	e.SleepQuality = fromNullInt(sleepQual)
+	e.WeatherTempC = fromNullFloat(wTemp)
+	e.WeatherHumidity = fromNullInt(wHum)
 	e.Medications = decodeStringSlice(medsJSON)
 	e.Substances = decodeStringSlice(subsJSON)
 	e.BodyAreas = decodeStringSlice(areasJSON)

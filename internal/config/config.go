@@ -2,7 +2,9 @@ package config
 
 import (
 	"bufio"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ type Config struct {
 	TrustProxy         bool
 	CookieSecure       bool
 	SessionSecret      []byte
+	PhotoEncryptionKey []byte
 	GoogleClientID     string
 	GoogleClientSecret string
 	AdminEmails        map[string]bool
@@ -109,6 +112,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	photoKey, err := loadOrDerivePhotoKey(os.Getenv("PHOTO_ENCRYPTION_KEY"), secret)
+	if err != nil {
+		return nil, err
+	}
+
 	adminEmails, firstAdmin := parseAdminEmails(os.Getenv("ADMIN_EMAILS"))
 
 	devRequested := parseBool(os.Getenv("DEV_AUTH_ENABLED"), false)
@@ -121,6 +129,7 @@ func Load() (*Config, error) {
 		TrustProxy:         trustProxy,
 		CookieSecure:       cookieSecure,
 		SessionSecret:      secret,
+		PhotoEncryptionKey: photoKey,
 		GoogleClientID:     strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
 		GoogleClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		AdminEmails:        adminEmails,
@@ -215,6 +224,20 @@ func loadOrCreateSessionSecret(envVal, dataDir string) ([]byte, error) {
 		return nil, fmt.Errorf("persist session secret: %w", err)
 	}
 	return buf, nil
+}
+
+func loadOrDerivePhotoKey(envVal string, sessionSecret []byte) ([]byte, error) {
+	envVal = strings.TrimSpace(envVal)
+	if envVal != "" {
+		b, err := hex.DecodeString(envVal)
+		if err != nil || len(b) != 32 {
+			return nil, errors.New("PHOTO_ENCRYPTION_KEY must be 64 hex characters (32 bytes)")
+		}
+		return b, nil
+	}
+	mac := hmac.New(sha256.New, sessionSecret)
+	mac.Write([]byte("dermlog-photo-aes256gcm-v1"))
+	return mac.Sum(nil), nil
 }
 
 // loadDotEnv reads KEY=VALUE lines from path if it exists without overriding

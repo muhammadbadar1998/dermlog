@@ -11,17 +11,19 @@ import (
 	"dermlog/internal/mcp"
 	"dermlog/internal/photos"
 	"dermlog/internal/store"
+	"dermlog/internal/weather"
 )
 
 // Server bundles HTTP handlers and their shared dependencies.
 type Server struct {
-	cfg    *config.Config
-	db     *db.DB
-	store  *store.Store
-	photos *photos.Storage
-	oauth  *auth.OAuthService
-	mcp    *mcp.Server
-	webFS  fs.FS
+	cfg     *config.Config
+	db      *db.DB
+	store   *store.Store
+	photos  *photos.Storage
+	oauth   *auth.OAuthService
+	weather *weather.Client
+	mcp     *mcp.Server
+	webFS   fs.FS
 }
 
 // NewServer constructs an API Server and returns its root http.Handler.
@@ -31,16 +33,18 @@ func NewServer(
 	st *store.Store,
 	ps *photos.Storage,
 	oauthSvc *auth.OAuthService,
+	weatherClient *weather.Client,
 	webFS fs.FS,
 ) http.Handler {
 	s := &Server{
-		cfg:    cfg,
-		db:     database,
-		store:  st,
-		photos: ps,
-		oauth:  oauthSvc,
-		mcp:    mcp.NewServer(cfg, st),
-		webFS:  webFS,
+		cfg:     cfg,
+		db:      database,
+		store:   st,
+		photos:  ps,
+		oauth:   oauthSvc,
+		weather: weatherClient,
+		mcp:     mcp.NewServer(cfg, st, weatherClient),
+		webFS:   webFS,
 	}
 
 	mux := http.NewServeMux()
@@ -62,19 +66,24 @@ func NewServer(
 	}
 
 	mux.Handle("GET /api/me", authed(s.handleMe))
+	mux.Handle("PUT /api/me/preferences", authed(s.handleUpdatePreferences))
+	mux.Handle("GET /api/weather/search", authed(s.handleWeatherSearch))
 
 	// Entries
 	mux.Handle("GET /api/entries", authed(s.handleListEntries))
 	mux.Handle("POST /api/entries", authed(s.handleCreateEntry))
 	mux.Handle("GET /api/entries/suggestions", authed(s.handleGetSuggestions))
+	mux.Handle("GET /api/entries/summary", authed(s.handleGetSummary))
 	mux.Handle("GET /api/entries/{id}", authed(s.handleGetEntry))
 	mux.Handle("PUT /api/entries/{id}", authed(s.handleUpdateEntry))
 	mux.Handle("DELETE /api/entries/{id}", authed(s.handleDeleteEntry))
 	mux.Handle("PUT /api/entries/{id}/switches/{switchId}", authed(s.handleSetEntrySwitch))
 
 	// Photos
+	mux.Handle("GET /api/photos", authed(s.handleListPhotos))
 	mux.Handle("POST /api/entries/{id}/photos", authed(s.handleUploadPhoto))
 	mux.Handle("GET /api/photos/{id}", authed(s.handleGetPhoto))
+	mux.Handle("PATCH /api/photos/{id}", authed(s.handleUpdatePhoto))
 	mux.Handle("DELETE /api/photos/{id}", authed(s.handleDeletePhoto))
 
 	// Switches

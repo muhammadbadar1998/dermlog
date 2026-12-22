@@ -68,8 +68,10 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
     )
   );
 
+  const weatherWrap = el('div', { class: 'stack' });
   const agentsWrap = el('div', { class: 'stack' });
-  container.append(profileCard, appearanceCard, exportCard, agentsWrap);
+  container.append(profileCard, appearanceCard, weatherWrap, exportCard, agentsWrap);
+  renderWeatherCard(weatherWrap, user);
   await renderAgentsCard(agentsWrap);
 
   if (user.role === 'admin') {
@@ -77,6 +79,86 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
     container.appendChild(adminWrap);
     await renderAdminPanel(adminWrap, user);
   }
+}
+
+function renderWeatherCard(wrap, user) {
+  const statusEl = el('div', { class: 'card-muted', style: { fontSize: '13px' } },
+    user.weather_city
+      ? `Auto-tagging weather & humidity for: ${user.weather_city}`
+      : 'Not set yet. Add a city so every new log records local temperature & humidity.'
+  );
+  const queryIn = el('input', {
+    type: 'text', class: 'input', placeholder: 'Search your city (e.g. Toronto, Austin, London)…', style: { flex: '1' }
+  });
+  const resultsWrap = el('div', { class: 'stack' });
+
+  const search = async (e) => {
+    e.preventDefault();
+    clear(resultsWrap);
+    const q = queryIn.value.trim();
+    if (q.length < 2) {
+      toast('Enter at least 2 characters');
+      return;
+    }
+    try {
+      const res = await api.get(`/api/weather/search?q=${encodeURIComponent(q)}`);
+      const list = res.results || [];
+      if (list.length === 0) {
+        resultsWrap.appendChild(el('div', { class: 'card-muted', style: { fontSize: '13px' } }, 'No matching cities found.'));
+        return;
+      }
+      list.forEach((loc) => {
+        resultsWrap.appendChild(el('button', {
+          type: 'button', class: 'rank-item', style: { width: '100%', textAlign: 'left' },
+          onclick: async () => {
+            try {
+              const saved = await api.put('/api/me/preferences', {
+                weather_city: loc.label,
+                weather_lat: loc.latitude,
+                weather_lon: loc.longitude
+              });
+              Object.assign(user, saved.user);
+              statusEl.textContent = `Auto-tagging weather & humidity for: ${user.weather_city}`;
+              clear(resultsWrap);
+              queryIn.value = '';
+              toast(`Weather location saved: ${loc.label}`, 'success');
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          }
+        }, el('span', { style: { fontWeight: '600' } }, loc.label), el('span', { class: 'chip-badge primary' }, 'Select')));
+      });
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  wrap.appendChild(el('div', { class: 'card stack' },
+    el('div', { class: 'row-between' },
+      el('h2', { class: 'card-title', style: { margin: '0' } }, 'Local Weather & Humidity'),
+      user.weather_city
+        ? el('button', {
+            type: 'button', class: 'btn btn-ghost btn-sm',
+            onclick: async () => {
+              try {
+                const saved = await api.put('/api/me/preferences', { weather_city: '', weather_lat: null, weather_lon: null });
+                Object.assign(user, saved.user);
+                statusEl.textContent = 'Weather auto-tagging turned off.';
+                toast('Weather location cleared');
+              } catch (err) {
+                toast(err.message, 'error');
+              }
+            }
+          }, 'Clear')
+        : null
+    ),
+    statusEl,
+    el('form', { class: 'row', onsubmit: search },
+      queryIn,
+      el('button', { type: 'submit', class: 'btn btn-sm btn-primary' }, 'Search')
+    ),
+    resultsWrap
+  ));
 }
 
 async function renderAgentsCard(wrap) {

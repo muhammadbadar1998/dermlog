@@ -174,6 +174,19 @@ CREATE INDEX IF NOT EXISTS idx_api_tokens_token_hash ON api_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_api_tokens_refresh_hash ON api_tokens(refresh_hash);
 `,
 	},
+	{
+		version: 4,
+		name:    "add_weather_fields",
+		sql: `
+ALTER TABLE users ADD COLUMN weather_city TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN weather_lat REAL;
+ALTER TABLE users ADD COLUMN weather_lon REAL;
+
+ALTER TABLE entries ADD COLUMN weather_temp_c REAL;
+ALTER TABLE entries ADD COLUMN weather_humidity INTEGER;
+ALTER TABLE entries ADD COLUMN weather_summary TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func migrate(sqlDB *sql.DB) error {
