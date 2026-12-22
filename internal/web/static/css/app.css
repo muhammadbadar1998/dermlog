@@ -1187,6 +1187,139 @@ details.card-details > .details-body {
   font-weight: 600;
 }
 
+/* Transparent weather / AQI / pollen strip on Log */
+.weather-slot:empty { display: none; }
+.weather-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 13px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.weather-strip.muted {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+.weather-strip-text {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Monthly color heatmap calendar */
+.cal-card { gap: 10px; }
+.cal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cal-nav-btn {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 18px;
+  line-height: 1;
+}
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.cal-pad { display: block; }
+.cal-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  aspect-ratio: 1;
+  min-height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 2px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, border-color 0.12s ease;
+}
+.cal-cell:active:not(:disabled) { transform: scale(0.95); }
+.cal-cell.future {
+  opacity: 0.35;
+  cursor: default;
+}
+.cal-cell.today {
+  box-shadow: 0 0 0 1.5px var(--primary) inset;
+}
+.cal-cell.selected {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.cal-cell.logged-noscore {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 38%, var(--border));
+}
+.cal-cell.sev-1  { background: #1f9d63; border-color: transparent; color: #fff; }
+.cal-cell.sev-2  { background: #34aa5d; border-color: transparent; color: #fff; }
+.cal-cell.sev-3  { background: #58b957; border-color: transparent; color: #fff; }
+.cal-cell.sev-4  { background: #8ec244; border-color: transparent; color: #1f2419; }
+.cal-cell.sev-5  { background: #b8b832; border-color: transparent; color: #1f2014; }
+.cal-cell.sev-6  { background: #d9a028; border-color: transparent; color: #241b0a; }
+.cal-cell.sev-7  { background: #e0822a; border-color: transparent; color: #fff; }
+.cal-cell.sev-8  { background: #dc612c; border-color: transparent; color: #fff; }
+.cal-cell.sev-9  { background: #d2472f; border-color: transparent; color: #fff; }
+.cal-cell.sev-10 { background: #c2302a; border-color: transparent; color: #fff; }
+.cal-day-num { line-height: 1; }
+.cal-dots {
+  display: inline-flex;
+  gap: 2px;
+  height: 4px;
+}
+.cal-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+.cal-dot.itch { background: #ffe57f; }
+.cal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.exp-impact-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
 /* Play With My Data (Beta) */
 .beta-badge {
   display: inline-flex;

@@ -229,6 +229,29 @@ CREATE INDEX IF NOT EXISTS idx_hidden_suggestions_user ON hidden_suggestions(use
 ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'light';
 `,
 	},
+	{
+		version: 8,
+		name:    "add_air_quality_itch_wakeup_and_experiments",
+		sql: `
+ALTER TABLE entries ADD COLUMN weather_aqi INTEGER;
+ALTER TABLE entries ADD COLUMN weather_pollen_level TEXT NOT NULL DEFAULT '';
+ALTER TABLE entries ADD COLUMN weather_pollen_max REAL;
+ALTER TABLE entries ADD COLUMN woke_up_itching INTEGER;
+
+CREATE TABLE IF NOT EXISTS routine_changes (
+	id TEXT PRIMARY KEY,
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	title TEXT NOT NULL,
+	category TEXT NOT NULL DEFAULT 'Routine',
+	started_on TEXT NOT NULL,
+	ended_on TEXT NOT NULL DEFAULT '',
+	notes TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_routine_changes_user_date ON routine_changes(user_id, started_on DESC);
+`,
+	},
 }
 
 func migrate(sqlDB *sql.DB) error {

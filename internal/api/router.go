@@ -73,6 +73,7 @@ func NewServer(
 	mux.Handle("PUT /api/me/preferences", authed(s.handleUpdatePreferences))
 	mux.Handle("GET /api/weather/search", authed(s.handleWeatherSearch))
 	mux.Handle("GET /api/weather/reverse", authed(s.handleWeatherReverse))
+	mux.Handle("GET /api/weather/current", authed(s.handleWeatherCurrent))
 
 	// Google Health / Fitbit incremental OAuth & sync
 	mux.Handle("GET /auth/google/health/connect", auth.RequireAuth(st, http.HandlerFunc(s.handleGoogleHealthConnect)))
@@ -87,6 +88,7 @@ func NewServer(
 	mux.Handle("POST /api/entries/suggestions/hide", authed(s.handleHideSuggestion))
 	mux.Handle("DELETE /api/entries/suggestions/hide", authed(s.handleUnhideSuggestion))
 	mux.Handle("GET /api/entries/summary", authed(s.handleGetSummary))
+	mux.Handle("GET /api/entries/calendar", authed(s.handleGetCalendar))
 	mux.Handle("GET /api/entries/{id}", authed(s.handleGetEntry))
 	mux.Handle("PUT /api/entries/{id}", authed(s.handleUpdateEntry))
 	mux.Handle("DELETE /api/entries/{id}", authed(s.handleDeleteEntry))
@@ -106,6 +108,12 @@ func NewServer(
 	mux.Handle("DELETE /api/switches/{id}", authed(s.handleDeleteSwitch))
 	mux.Handle("POST /api/switches/{id}/scan", authed(s.handleScanSwitch))
 	mux.Handle("POST /api/switches/{id}/bulk-tag", authed(s.handleBulkTagSwitch))
+
+	// Routine changes / experiments
+	mux.Handle("GET /api/experiments", authed(s.handleListExperiments))
+	mux.Handle("POST /api/experiments", authed(s.handleCreateExperiment))
+	mux.Handle("PUT /api/experiments/{id}", authed(s.handleUpdateExperiment))
+	mux.Handle("DELETE /api/experiments/{id}", authed(s.handleDeleteExperiment))
 
 	// Insights & export
 	mux.Handle("POST /api/insights/analyze", authed(s.handleAnalyzeSituation))

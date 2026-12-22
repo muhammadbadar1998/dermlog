@@ -454,4 +454,104 @@ func TestAPIEndToEnd(t *testing.T) {
 		}
 		_ = r.Body.Close()
 	}
+
+	// Current weather endpoint (unconfigured by default)
+	resp, err = client.Get(srv.URL + "/api/weather/current")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("weather current failed: resp=%v err=%v", resp, err)
+	}
+	var wcOut struct {
+		Configured bool `json:"configured"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&wcOut)
+	_ = resp.Body.Close()
+	if wcOut.Configured {
+		t.Fatalf("expected unconfigured weather by default")
+	}
+
+	// Entry with woke_up_itching and weather_aqi / pollen persists and appears in calendar
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries", map[string]any{
+		"local_date":           "2026-12-15",
+		"logged_at":            "2026-12-15T09:00:00Z",
+		"skin_score":           8,
+		"itch_score":           7,
+		"woke_up_itching":      true,
+		"weather_temp_c":       11.0,
+		"weather_humidity":     32,
+		"weather_summary":      "Clear",
+		"weather_aqi":          58,
+		"weather_pollen_level": "Moderate",
+		"medications":          []string{"Hydrocortisone"},
+	}, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create entry with wakeup/aqi failed: %d", resp.StatusCode)
+	}
+	var createdW struct {
+		Entry store.Entry `json:"entry"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&createdW)
+	_ = resp.Body.Close()
+	if createdW.Entry.WokeUpItching == nil || !*createdW.Entry.WokeUpItching || createdW.Entry.WeatherAQI == nil || *createdW.Entry.WeatherAQI != 58 {
+		t.Fatalf("unexpected created entry wakeup/aqi: %+v", createdW.Entry)
+	}
+
+	resp, err = client.Get(srv.URL + "/api/entries/calendar?month=2026-12")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get calendar failed: resp=%v err=%v", resp, err)
+	}
+	var calOut store.CalendarMonth
+	_ = json.NewDecoder(resp.Body).Decode(&calOut)
+	_ = resp.Body.Close()
+	if calOut.Month != "2026-12" || calOut.LoggedDays < 1 || calOut.FlareEpisodes < 1 {
+		t.Fatalf("unexpected calendar response: %+v", calOut)
+	}
+
+	// Experiments CRUD
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/experiments", map[string]any{
+		"title":      "Humidifier in bedroom",
+		"category":   "Environment",
+		"started_on": "2026-12-16",
+		"notes":      "Target 50% humidity",
+	}, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create experiment failed: %d", resp.StatusCode)
+	}
+	var expCreated struct {
+		Experiment store.RoutineChange `json:"experiment"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&expCreated)
+	_ = resp.Body.Close()
+	if expCreated.Experiment.ID == "" || expCreated.Experiment.Title != "Humidifier in bedroom" {
+		t.Fatalf("unexpected experiment created: %+v", expCreated.Experiment)
+	}
+
+	resp, err = client.Get(srv.URL + "/api/experiments")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("list experiments failed: resp=%v err=%v", resp, err)
+	}
+	var expList struct {
+		Experiments []store.RoutineChange `json:"experiments"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&expList)
+	_ = resp.Body.Close()
+	if len(expList.Experiments) != 1 {
+		t.Fatalf("expected 1 experiment, got %d", len(expList.Experiments))
+	}
+
+	resp = doJSON(t, client, http.MethodPut, srv.URL+"/api/experiments/"+expCreated.Experiment.ID, map[string]any{
+		"title":      "Warm mist humidifier",
+		"category":   "Environment",
+		"started_on": "2026-12-16",
+		"ended_on":   "2026-12-22",
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update experiment failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	delResp2 := doJSON(t, client, http.MethodDelete, srv.URL+"/api/experiments/"+expCreated.Experiment.ID, nil, true)
+	if delResp2.StatusCode != http.StatusOK {
+		t.Fatalf("delete experiment failed: %d", delResp2.StatusCode)
+	}
+	_ = delResp2.Body.Close()
 }

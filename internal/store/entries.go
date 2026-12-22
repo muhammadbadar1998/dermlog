@@ -46,41 +46,49 @@ type Entry struct {
 	Switches         map[string]int `json:"switches"` // switch_id -> 0|1
 	Photos           []Photo        `json:"photos"`
 	Source           string         `json:"source"`
-	WeatherTempC     *float64       `json:"weather_temp_c"`
-	WeatherHumidity  *int           `json:"weather_humidity"`
-	WeatherSummary   string         `json:"weather_summary"`
-	RestingHR        *int           `json:"resting_hr"`
-	HRVMs            *float64       `json:"hrv_ms"`
-	CyclePhase       string         `json:"cycle_phase"`
-	CreatedAt        string         `json:"created_at"`
-	UpdatedAt        string         `json:"updated_at"`
+	WeatherTempC       *float64       `json:"weather_temp_c"`
+	WeatherHumidity    *int           `json:"weather_humidity"`
+	WeatherSummary     string         `json:"weather_summary"`
+	WeatherAQI         *int           `json:"weather_aqi"`
+	WeatherPollenLevel string         `json:"weather_pollen_level"`
+	WeatherPollenMax   *float64       `json:"weather_pollen_max"`
+	WokeUpItching      *bool          `json:"woke_up_itching"`
+	RestingHR          *int           `json:"resting_hr"`
+	HRVMs              *float64       `json:"hrv_ms"`
+	CyclePhase         string         `json:"cycle_phase"`
+	CreatedAt          string         `json:"created_at"`
+	UpdatedAt          string         `json:"updated_at"`
 }
 
 // EntryInput holds fields for creating or updating an entry.
 type EntryInput struct {
-	LoggedAt         string         `json:"logged_at"`
-	LocalDate        string         `json:"local_date"`
-	Notes            string         `json:"notes"`
-	SkinScore        *int           `json:"skin_score"`
-	ItchScore        *int           `json:"itch_score"`
-	RednessScore     *int           `json:"redness_score"`
-	DrynessScore     *int           `json:"dryness_score"`
-	MoisturizerCount int            `json:"moisturizer_count"`
-	MoisturizerNotes string         `json:"moisturizer_notes"`
-	SleepHours       *float64       `json:"sleep_hours"`
-	SleepQuality     *int           `json:"sleep_quality"`
-	Mood             string         `json:"mood"`
-	Medications      []string       `json:"medications"`
-	Substances       []string       `json:"substances"`
-	BodyAreas        []string       `json:"body_areas"`
-	Switches         map[string]int `json:"switches"`
-	Source           string         `json:"source"`
-	WeatherTempC     *float64       `json:"weather_temp_c"`
-	WeatherHumidity  *int           `json:"weather_humidity"`
-	WeatherSummary   string         `json:"weather_summary"`
-	RestingHR        *int           `json:"resting_hr"`
-	HRVMs            *float64       `json:"hrv_ms"`
-	CyclePhase       string         `json:"cycle_phase"`
+	LoggedAt           string         `json:"logged_at"`
+	LocalDate          string         `json:"local_date"`
+	Notes              string         `json:"notes"`
+	SkinScore          *int           `json:"skin_score"`
+	ItchScore          *int           `json:"itch_score"`
+	RednessScore       *int           `json:"redness_score"`
+	DrynessScore       *int           `json:"dryness_score"`
+	MoisturizerCount   int            `json:"moisturizer_count"`
+	MoisturizerNotes   string         `json:"moisturizer_notes"`
+	SleepHours         *float64       `json:"sleep_hours"`
+	SleepQuality       *int           `json:"sleep_quality"`
+	Mood               string         `json:"mood"`
+	Medications        []string       `json:"medications"`
+	Substances         []string       `json:"substances"`
+	BodyAreas          []string       `json:"body_areas"`
+	Switches           map[string]int `json:"switches"`
+	Source             string         `json:"source"`
+	WeatherTempC       *float64       `json:"weather_temp_c"`
+	WeatherHumidity    *int           `json:"weather_humidity"`
+	WeatherSummary     string         `json:"weather_summary"`
+	WeatherAQI         *int           `json:"weather_aqi"`
+	WeatherPollenLevel string         `json:"weather_pollen_level"`
+	WeatherPollenMax   *float64       `json:"weather_pollen_max"`
+	WokeUpItching      *bool          `json:"woke_up_itching"`
+	RestingHR          *int           `json:"resting_hr"`
+	HRVMs              *float64       `json:"hrv_ms"`
+	CyclePhase         string         `json:"cycle_phase"`
 }
 
 // EntryFilter controls listing/searching entries.
@@ -176,8 +184,15 @@ func validateEntryInput(in *EntryInput) error {
 	in.Substances = cleanStringSlice(in.Substances)
 	in.BodyAreas = cleanStringSlice(in.BodyAreas)
 	in.WeatherSummary = strings.TrimSpace(in.WeatherSummary)
+	in.WeatherPollenLevel = strings.TrimSpace(in.WeatherPollenLevel)
 	if in.WeatherHumidity != nil && (*in.WeatherHumidity < 0 || *in.WeatherHumidity > 100) {
 		in.WeatherHumidity = nil
+	}
+	if in.WeatherAQI != nil && (*in.WeatherAQI < 0 || *in.WeatherAQI > 500) {
+		in.WeatherAQI = nil
+	}
+	if in.WeatherPollenMax != nil && *in.WeatherPollenMax < 0 {
+		in.WeatherPollenMax = nil
 	}
 	if in.RestingHR != nil && (*in.RestingHR < 25 || *in.RestingHR > 240) {
 		return fmt.Errorf("%w: resting_hr must be 25..240", ErrInvalidInput)
@@ -235,13 +250,15 @@ func (s *Store) CreateEntry(ctx context.Context, userID string, in EntryInput) (
 			moisturizer_count, moisturizer_notes, sleep_hours, sleep_quality, mood,
 			medications_json, substances_json, body_areas_json, source,
 			weather_temp_c, weather_humidity, weather_summary,
+			weather_aqi, weather_pollen_level, weather_pollen_max, woke_up_itching,
 			resting_hr, hrv_ms, cycle_phase, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entryID, userID, in.LoggedAt, in.LocalDate, in.Notes,
 		nullableInt(in.SkinScore), nullableInt(in.ItchScore), nullableInt(in.RednessScore), nullableInt(in.DrynessScore),
 		in.MoisturizerCount, in.MoisturizerNotes, nullableFloat(in.SleepHours), nullableInt(in.SleepQuality), in.Mood,
 		encodeStringSlice(in.Medications), encodeStringSlice(in.Substances), encodeStringSlice(in.BodyAreas), in.Source,
 		nullableFloat(in.WeatherTempC), nullableInt(in.WeatherHumidity), in.WeatherSummary,
+		nullableInt(in.WeatherAQI), in.WeatherPollenLevel, nullableFloat(in.WeatherPollenMax), nullableBool(in.WokeUpItching),
 		nullableInt(in.RestingHR), nullableFloat(in.HRVMs), in.CyclePhase, now, now,
 	); err != nil {
 		return nil, err
@@ -286,6 +303,10 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, entryID string, in Entr
 			weather_temp_c = COALESCE(?, weather_temp_c),
 			weather_humidity = COALESCE(?, weather_humidity),
 			weather_summary = CASE WHEN ? <> '' THEN ? ELSE weather_summary END,
+			weather_aqi = COALESCE(?, weather_aqi),
+			weather_pollen_level = CASE WHEN ? <> '' THEN ? ELSE weather_pollen_level END,
+			weather_pollen_max = COALESCE(?, weather_pollen_max),
+			woke_up_itching = ?,
 			resting_hr = ?,
 			hrv_ms = ?,
 			cycle_phase = ?,
@@ -297,6 +318,8 @@ func (s *Store) UpdateEntry(ctx context.Context, userID, entryID string, in Entr
 		encodeStringSlice(in.Medications), encodeStringSlice(in.Substances), encodeStringSlice(in.BodyAreas),
 		explicitSource, explicitSource,
 		nullableFloat(in.WeatherTempC), nullableInt(in.WeatherHumidity), in.WeatherSummary, in.WeatherSummary,
+		nullableInt(in.WeatherAQI), in.WeatherPollenLevel, in.WeatherPollenLevel, nullableFloat(in.WeatherPollenMax),
+		nullableBool(in.WokeUpItching),
 		nullableInt(in.RestingHR), nullableFloat(in.HRVMs), in.CyclePhase,
 		now,
 		entryID, userID,
@@ -358,6 +381,7 @@ func (s *Store) GetEntry(ctx context.Context, userID, entryID string) (*Entry, e
 		       moisturizer_count, moisturizer_notes, sleep_hours, sleep_quality, mood,
 		       medications_json, substances_json, body_areas_json, source,
 		       weather_temp_c, weather_humidity, weather_summary,
+		       weather_aqi, weather_pollen_level, weather_pollen_max, woke_up_itching,
 		       resting_hr, hrv_ms, cycle_phase, created_at, updated_at
 		FROM entries WHERE id = ? AND user_id = ?`,
 		entryID, userID,
@@ -491,6 +515,7 @@ func (s *Store) ListEntries(ctx context.Context, userID string, f EntryFilter) (
 		       e.moisturizer_count, e.moisturizer_notes, e.sleep_hours, e.sleep_quality, e.mood,
 		       e.medications_json, e.substances_json, e.body_areas_json, e.source,
 		       e.weather_temp_c, e.weather_humidity, e.weather_summary,
+		       e.weather_aqi, e.weather_pollen_level, e.weather_pollen_max, e.woke_up_itching,
 		       e.resting_hr, e.hrv_ms, e.cycle_phase, e.created_at, e.updated_at
 		FROM entries e
 		WHERE `+whereSQL+`
@@ -527,6 +552,7 @@ func (s *Store) ListAllEntriesForUser(ctx context.Context, userID string) ([]Ent
 		       moisturizer_count, moisturizer_notes, sleep_hours, sleep_quality, mood,
 		       medications_json, substances_json, body_areas_json, source,
 		       weather_temp_c, weather_humidity, weather_summary,
+		       weather_aqi, weather_pollen_level, weather_pollen_max, woke_up_itching,
 		       resting_hr, hrv_ms, cycle_phase, created_at, updated_at
 		FROM entries
 		WHERE user_id = ?
@@ -616,8 +642,8 @@ func (s *Store) attachEntryRelations(ctx context.Context, entries []Entry) error
 
 func scanEntryRow(row interface{ Scan(...any) error }) (*Entry, error) {
 	var e Entry
-	var skin, itch, redness, dryness, sleepQual, wHum, restingHR sql.NullInt64
-	var sleepHours, wTemp, hrvMs sql.NullFloat64
+	var skin, itch, redness, dryness, sleepQual, wHum, wAQI, wokeUp, restingHR sql.NullInt64
+	var sleepHours, wTemp, wPollenMax, hrvMs sql.NullFloat64
 	var medsJSON, subsJSON, areasJSON string
 	if err := row.Scan(
 		&e.ID, &e.UserID, &e.LoggedAt, &e.LocalDate, &e.Notes,
@@ -625,6 +651,7 @@ func scanEntryRow(row interface{ Scan(...any) error }) (*Entry, error) {
 		&e.MoisturizerCount, &e.MoisturizerNotes, &sleepHours, &sleepQual, &e.Mood,
 		&medsJSON, &subsJSON, &areasJSON, &e.Source,
 		&wTemp, &wHum, &e.WeatherSummary,
+		&wAQI, &e.WeatherPollenLevel, &wPollenMax, &wokeUp,
 		&restingHR, &hrvMs, &e.CyclePhase, &e.CreatedAt, &e.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -637,6 +664,9 @@ func scanEntryRow(row interface{ Scan(...any) error }) (*Entry, error) {
 	e.SleepQuality = fromNullInt(sleepQual)
 	e.WeatherTempC = fromNullFloat(wTemp)
 	e.WeatherHumidity = fromNullInt(wHum)
+	e.WeatherAQI = fromNullInt(wAQI)
+	e.WeatherPollenMax = fromNullFloat(wPollenMax)
+	e.WokeUpItching = fromNullBool(wokeUp)
 	e.RestingHR = fromNullInt(restingHR)
 	e.HRVMs = fromNullFloat(hrvMs)
 	e.Medications = decodeStringSlice(medsJSON)

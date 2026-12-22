@@ -93,11 +93,172 @@ export async function renderHistoryView(container, { navigate }) {
         ),
         topMeds.length > 0
           ? el('div', { class: 'chip-list' },
-              ...topMeds.map((m) => el('span', { class: 'chip-badge warn' }, `${m.name}: ${m.days} of 14d`))
+              ...topMeds.map((m) => {
+                const streakText = m.current_streak && m.current_streak >= 2 ? ` · ${m.current_streak}d streak` : '';
+                return el('span', { class: 'chip-badge warn' }, `${m.name}: ${m.days} of 14d${streakText}`);
+              })
             )
           : null
       ));
     }
+
+    // Monthly Color Heatmap Calendar (at-a-glance flare waves + 1-tap backfill)
+    const nowDt = new Date();
+    const currentYM = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}`;
+    const todayYMD = `${currentYM}-${String(nowDt.getDate()).padStart(2, '0')}`;
+    let calMonth = currentYM;
+    let selectedCalDate = '';
+    const calCard = el('div', { class: 'card stack cal-card' });
+    const calFooter = el('div', { class: 'cal-footer', hidden: true });
+
+    const shiftMonth = (ym, delta) => {
+      const [y, m] = ym.split('-').map(Number);
+      const dt = new Date(y, (m || 1) - 1 + delta, 1);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    };
+
+    const monthTitle = (ym) => {
+      const [y, m] = ym.split('-').map(Number);
+      return new Date(y, (m || 1) - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    };
+
+    const loadCalendar = async () => {
+      clear(calCard);
+      const prevBtn = el('button', {
+        type: 'button', class: 'btn btn-ghost btn-sm cal-nav-btn', 'aria-label': 'Previous month',
+        onclick: () => { calMonth = shiftMonth(calMonth, -1); loadCalendar(); }
+      }, '‹');
+      const nextBtn = el('button', {
+        type: 'button', class: 'btn btn-ghost btn-sm cal-nav-btn', 'aria-label': 'Next month',
+        disabled: calMonth >= currentYM,
+        onclick: () => { calMonth = shiftMonth(calMonth, 1); loadCalendar(); }
+      }, '›');
+
+      const summarySpan = el('span', { class: 'card-muted', style: { fontSize: '12px' } }, 'Loading…');
+      const gridWrap = el('div', { class: 'cal-grid' });
+      calCard.append(
+        el('div', { class: 'cal-header' },
+          el('div', { class: 'row', style: { gap: '4px', alignItems: 'center' } },
+            prevBtn,
+            el('strong', { style: { fontSize: '14.5px', minWidth: '122px', textAlign: 'center' } }, monthTitle(calMonth)),
+            nextBtn
+          ),
+          summarySpan
+        ),
+        el('div', { class: 'cal-weekdays' },
+          ...['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => el('span', {}, d))
+        ),
+        gridWrap,
+        calFooter
+      );
+
+      let data = { logged_days: 0, flare_days: 0, flare_episodes: 0, days: [] };
+      try {
+        data = await api.get(`/api/entries/calendar?month=${encodeURIComponent(calMonth)}`);
+      } catch {
+        summarySpan.textContent = 'Unavailable';
+        return;
+      }
+
+      const waveText = data.flare_episodes === 1 ? '1 flare wave' : `${data.flare_episodes || 0} flare waves`;
+      summarySpan.textContent = `${data.logged_days || 0} logged · ${waveText}`;
+
+      const byDate = new Map((data.days || []).map((d) => [d.date, d]));
+      const [yr, mo] = calMonth.split('-').map(Number);
+      const firstDow = new Date(yr, (mo || 1) - 1, 1).getDay();
+      const daysInMonth = new Date(yr, mo || 1, 0).getDate();
+
+      for (let pad = 0; pad < firstDow; pad++) {
+        gridWrap.appendChild(el('span', { class: 'cal-pad', 'aria-hidden': 'true' }));
+      }
+      for (let day = 1; day <= daysInMonth; day++) {
+        const ymd = `${calMonth}-${String(day).padStart(2, '0')}`;
+        const info = byDate.get(ymd);
+        const isFuture = ymd > todayYMD;
+        const isToday = ymd === todayYMD;
+        const isSel = selectedCalDate === ymd;
+
+        let cls = 'cal-cell';
+        if (isFuture) cls += ' future';
+        else if (info && info.avg_skin_score !== null && info.avg_skin_score !== undefined) {
+          const sev = Math.max(1, Math.min(10, Math.round(info.avg_skin_score)));
+          cls += ` sev-${sev}`;
+        } else if (info) {
+          cls += ' logged-noscore';
+        }
+        if (isToday) cls += ' today';
+        if (isSel) cls += ' selected';
+
+        const dots = [];
+        if (info && info.photo_count > 0) dots.push(el('span', { class: 'cal-dot photo', title: 'Has photo' }));
+        if (info && info.woke_up_itching) dots.push(el('span', { class: 'cal-dot itch', title: 'Woke up itching' }));
+
+        const btn = el('button', {
+          type: 'button',
+          class: cls,
+          disabled: isFuture,
+          title: info
+            ? `${ymd}${info.avg_skin_score !== null ? ` · Skin ${Math.round(info.avg_skin_score * 10) / 10}/10` : ''} (${info.entry_count} log${info.entry_count > 1 ? 's' : ''})`
+            : `${ymd} — no log`,
+          onclick: () => {
+            if (info) {
+              if (selectedCalDate === ymd) {
+                selectedCalDate = '';
+                filters.from = '';
+                filters.to = '';
+                fromIn.value = '';
+                toIn.value = '';
+                calFooter.hidden = true;
+              } else {
+                selectedCalDate = ymd;
+                filters.from = ymd;
+                filters.to = ymd;
+                fromIn.value = ymd;
+                toIn.value = ymd;
+                clear(calFooter);
+                calFooter.hidden = false;
+                calFooter.append(
+                  el('span', { class: 'card-muted', style: { fontSize: '12.5px' } },
+                    `Showing ${ymd}${info.avg_skin_score !== null ? ` · Skin ${Math.round(info.avg_skin_score * 10) / 10}/10` : ''}`
+                  ),
+                  el('button', {
+                    type: 'button', class: 'btn btn-ghost btn-sm',
+                    onclick: () => {
+                      selectedCalDate = '';
+                      filters.from = '';
+                      filters.to = '';
+                      fromIn.value = '';
+                      toIn.value = '';
+                      calFooter.hidden = true;
+                      loadEntries();
+                      loadCalendar();
+                    }
+                  }, 'Show all')
+                );
+              }
+              loadEntries();
+              loadCalendar();
+            } else {
+              selectedCalDate = ymd;
+              clear(calFooter);
+              calFooter.hidden = false;
+              calFooter.append(
+                el('span', { class: 'card-muted', style: { fontSize: '12.5px' } }, `No log for ${ymd}`),
+                el('button', {
+                  type: 'button', class: 'btn btn-primary btn-sm',
+                  onclick: () => navigate(`#log?date=${encodeURIComponent(ymd)}`)
+                }, '+ Log this day')
+              );
+              loadCalendar();
+            }
+          }
+        },
+          el('span', { class: 'cal-day-num' }, String(day)),
+          dots.length > 0 ? el('span', { class: 'cal-dots' }, ...dots) : null
+        );
+        gridWrap.appendChild(btn);
+      }
+    };
 
     const filters = {
       q: '', from: '', to: '', switchId: '', switchState: '1', bodyArea: '', source: ''
@@ -209,8 +370,8 @@ export async function renderHistoryView(container, { navigate }) {
       )
     );
 
-    tabBody.append(filterCard, listWrap);
-    await loadEntries();
+    tabBody.append(calCard, filterCard, listWrap);
+    await Promise.all([loadCalendar(), loadEntries()]);
   }
 
   function buildEntryCard(e, onDeleted) {
@@ -223,16 +384,19 @@ export async function renderHistoryView(container, { navigate }) {
     if (e.dryness_score !== null && e.dryness_score !== undefined) badges.push(el('span', { class: `chip-badge ${symptomBadgeClass(e.dryness_score)}` }, `Dry ${e.dryness_score}`));
     if (e.moisturizer_count > 0) badges.push(el('span', { class: 'chip-badge primary' }, `Moist ${e.moisturizer_count}×`));
     if (e.sleep_hours !== null && e.sleep_hours !== undefined) badges.push(el('span', { class: 'chip-badge' }, `Sleep ${e.sleep_hours}h`));
+    if (e.woke_up_itching === true) badges.push(el('span', { class: 'chip-badge bad' }, 'Woke up itching'));
     if (e.cycle_phase) badges.push(el('span', { class: 'chip-badge agent' }, `Cycle: ${e.cycle_phase}`));
     if (e.resting_hr !== null && e.resting_hr !== undefined) badges.push(el('span', { class: 'chip-badge' }, `RHR ${e.resting_hr} bpm`));
     if (e.hrv_ms !== null && e.hrv_ms !== undefined) badges.push(el('span', { class: 'chip-badge' }, `HRV ${e.hrv_ms} ms`));
     if (e.mood) badges.push(el('span', { class: 'chip-badge' }, e.mood));
 
-    if (e.weather_temp_c !== null && e.weather_temp_c !== undefined || e.weather_humidity !== null && e.weather_humidity !== undefined) {
+    if (e.weather_temp_c !== null && e.weather_temp_c !== undefined || e.weather_humidity !== null && e.weather_humidity !== undefined || e.weather_aqi !== null && e.weather_aqi !== undefined || e.weather_pollen_level) {
       const wParts = [];
       if (e.weather_temp_c !== null && e.weather_temp_c !== undefined) wParts.push(`${Math.round(e.weather_temp_c)}°C`);
       if (e.weather_humidity !== null && e.weather_humidity !== undefined) wParts.push(`${e.weather_humidity}% RH`);
       if (e.weather_summary) wParts.push(e.weather_summary);
+      if (e.weather_aqi !== null && e.weather_aqi !== undefined) wParts.push(`AQI ${e.weather_aqi}`);
+      if (e.weather_pollen_level) wParts.push(`${e.weather_pollen_level} pollen`);
       badges.push(el('span', { class: 'chip-badge' }, wParts.join(' · ')));
     }
 
@@ -371,9 +535,23 @@ export async function renderHistoryView(container, { navigate }) {
       if (selected.length === 0) return;
 
       const sorted = [...selected].sort((a, b) => a.logged_at.localeCompare(b.logged_at));
+      let compareSummary = null;
+      if (sorted.length === 2) {
+        const d1 = Date.parse(sorted[0].local_date + 'T00:00:00Z');
+        const d2 = Date.parse(sorted[1].local_date + 'T00:00:00Z');
+        const daysApart = Math.max(0, Math.round((d2 - d1) / 86400000));
+        const parts = [`${daysApart} ${daysApart === 1 ? 'day' : 'days'} apart`];
+        if (sorted[0].skin_score !== null && sorted[1].skin_score !== null) {
+          parts.push(`Skin ${sorted[0].skin_score} → ${sorted[1].skin_score}`);
+        }
+        compareSummary = el('span', { class: 'chip-badge primary' }, parts.join(' · '));
+      }
       compareWrap.appendChild(el('div', { class: 'card stack' },
-        el('div', { class: 'row-between' },
-          el('strong', {}, 'Side-by-Side Comparison'),
+        el('div', { class: 'row-between', style: { flexWrap: 'wrap', gap: '6px' } },
+          el('div', { class: 'row', style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+            el('strong', {}, 'Side-by-Side Comparison'),
+            compareSummary
+          ),
           el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { selected = []; drawCompare(); drawGallery(); } }, 'Clear selection')
         ),
         el('div', { class: 'compare-grid' },

@@ -10,10 +10,11 @@ import (
 
 // ExportPayload is the structured JSON export format for a user's complete data.
 type ExportPayload struct {
-	ExportedAt string   `json:"exported_at"`
-	User       UserMeta `json:"user"`
-	Switches   []Switch `json:"switches"`
-	Entries    []Entry  `json:"entries"`
+	ExportedAt     string          `json:"exported_at"`
+	User           UserMeta        `json:"user"`
+	Switches       []Switch        `json:"switches"`
+	RoutineChanges []RoutineChange `json:"routine_changes"`
+	Entries        []Entry         `json:"entries"`
 }
 
 // UserMeta holds non-sensitive user metadata included in exports.
@@ -22,7 +23,7 @@ type UserMeta struct {
 	Name  string `json:"name"`
 }
 
-// ExportJSON gathers all switches and entries for a user.
+// ExportJSON gathers all switches, routine changes, and entries for a user.
 func (s *Store) ExportJSON(ctx context.Context, userID, email, name string) (*ExportPayload, error) {
 	switches, err := s.ListSwitches(ctx, userID, true)
 	if err != nil {
@@ -32,11 +33,16 @@ func (s *Store) ExportJSON(ctx context.Context, userID, email, name string) (*Ex
 	if err != nil {
 		return nil, err
 	}
+	changes, err := s.ListRoutineChanges(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	return &ExportPayload{
-		ExportedAt: nowUTC(),
-		User:       UserMeta{Email: email, Name: name},
-		Switches:   switches,
-		Entries:    entries,
+		ExportedAt:     nowUTC(),
+		User:           UserMeta{Email: email, Name: name},
+		Switches:       switches,
+		RoutineChanges: changes,
+		Entries:        entries,
 	}, nil
 }
 
@@ -57,6 +63,7 @@ func (s *Store) ExportCSV(ctx context.Context, userID string, w io.Writer) error
 		"moisturizer_count", "moisturizer_notes", "sleep_hours", "sleep_quality", "mood",
 		"medications", "substances", "body_areas", "notes", "source",
 		"weather_temp_c", "weather_humidity", "weather_summary",
+		"weather_aqi", "weather_pollen_level", "woke_up_itching",
 		"resting_hr", "hrv_ms", "cycle_phase", "photo_count",
 	}
 	for _, sw := range switches {
@@ -88,6 +95,9 @@ func (s *Store) ExportCSV(ctx context.Context, userID string, w io.Writer) error
 			floatPtrStr(e.WeatherTempC),
 			intPtrStr(e.WeatherHumidity),
 			e.WeatherSummary,
+			intPtrStr(e.WeatherAQI),
+			e.WeatherPollenLevel,
+			boolPtrStr(e.WokeUpItching),
 			intPtrStr(e.RestingHR),
 			floatPtrStr(e.HRVMs),
 			e.CyclePhase,
@@ -125,4 +135,14 @@ func floatPtrStr(p *float64) string {
 		return ""
 	}
 	return strconv.FormatFloat(*p, 'f', -1, 64)
+}
+
+func boolPtrStr(p *bool) string {
+	if p == nil {
+		return ""
+	}
+	if *p {
+		return "true"
+	}
+	return "false"
 }

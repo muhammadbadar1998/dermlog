@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -11,9 +12,12 @@ import (
 
 // ItemFreq counts distinct days (and total logs) where a medication or body area appeared.
 type ItemFreq struct {
-	Name       string `json:"name"`
-	Days       int    `json:"days"`
-	EntryCount int    `json:"entry_count"`
+	Name          string `json:"name"`
+	Days          int    `json:"days"`
+	EntryCount    int    `json:"entry_count"`
+	CurrentStreak int    `json:"current_streak,omitempty"`
+	DaysSinceLast *int   `json:"days_since_last,omitempty"`
+	LastUsedDate  string `json:"last_used_date,omitempty"`
 }
 
 // PeriodSummary holds rolling routine, severity, weather, and medication stats.
@@ -24,11 +28,35 @@ type PeriodSummary struct {
 	AvgSkinScore         *float64   `json:"avg_skin_score"`
 	AvgItchScore         *float64   `json:"avg_itch_score"`
 	FlareRatePct         *float64   `json:"flare_rate_pct"`
+	FlareEpisodes        int        `json:"flare_episodes"`
+	ItchWakeupDays       int        `json:"itch_wakeup_days"`
 	AvgMoisturizerPerDay *float64   `json:"avg_moisturizer_per_day"`
 	AvgHumidity          *float64   `json:"avg_humidity"`
+	AvgAQI               *float64   `json:"avg_aqi"`
 	Medications          []ItemFreq `json:"medications"`
 	BodyAreas            []ItemFreq `json:"body_areas"`
 	LatestEntry          *Entry     `json:"latest_entry,omitempty"`
+}
+
+// CalendarDay summarizes a single logged date for the monthly heatmap calendar.
+type CalendarDay struct {
+	Date          string   `json:"date"`
+	EntryCount    int      `json:"entry_count"`
+	AvgSkinScore  *float64 `json:"avg_skin_score"`
+	MaxItchScore  *int     `json:"max_itch_score"`
+	IsFlare       bool     `json:"is_flare"`
+	WokeUpItching bool     `json:"woke_up_itching"`
+	PhotoCount    int      `json:"photo_count"`
+	LatestEntryID string   `json:"latest_entry_id"`
+}
+
+// CalendarMonth returns heatmap calendar data and flare wave count for one YYYY-MM month.
+type CalendarMonth struct {
+	Month         string        `json:"month"`
+	LoggedDays    int           `json:"logged_days"`
+	FlareDays     int           `json:"flare_days"`
+	FlareEpisodes int           `json:"flare_episodes"`
+	Days          []CalendarDay `json:"days"`
 }
 
 // PhotoWithContext pairs a photo with its parent entry summary for Before/After comparison.
@@ -82,8 +110,9 @@ func (s *Store) GetPeriodSummary(ctx context.Context, userID string, days int) (
 	byDate, dates := aggregateDays(entries, nil)
 	sum.LoggedDays = len(dates)
 
-	var moistSum, skinSum, itchSum, humSum float64
-	var skinN, itchN, humN, flareDays, outcomeDays int
+	var moistSum, skinSum, itchSum, humSum, aqiSum float64
+	var skinN, itchN, humN, aqiN, flareDays, outcomeDays, itchWakeupDays int
+	flareDates := make(map[string]bool)
 
 	medDays := make(map[string]map[string]bool)
 	medEntries := make(map[string]int)
@@ -100,6 +129,7 @@ func (s *Store) GetPeriodSummary(ctx context.Context, userID string, days int) (
 			outcomeDays++
 			if d.isFlare() {
 				flareDays++
+				flareDates[date] = true
 			}
 		}
 		if v := d.avgSkin(); v != nil {
@@ -114,7 +144,15 @@ func (s *Store) GetPeriodSummary(ctx context.Context, userID string, days int) (
 			humSum += *v
 			humN++
 		}
+		dayItchWake := false
 		for _, e := range d.entries {
+			if e.WokeUpItching != nil && *e.WokeUpItching {
+				dayItchWake = true
+			}
+			if e.WeatherAQI != nil {
+				aqiSum += float64(*e.WeatherAQI)
+				aqiN++
+			}
 			for _, m := range e.Medications {
 				k := strings.ToLower(m)
 				if medLabel[k] == "" {
@@ -138,6 +176,9 @@ func (s *Store) GetPeriodSummary(ctx context.Context, userID string, days int) (
 				areaEntries[k]++
 			}
 		}
+		if dayItchWake {
+			itchWakeupDays++
+		}
 	}
 
 	if len(dates) > 0 {
@@ -156,14 +197,154 @@ func (s *Store) GetPeriodSummary(ctx context.Context, userID string, days int) (
 		v := round1(humSum / float64(humN))
 		sum.AvgHumidity = &v
 	}
+	if aqiN > 0 {
+		v := round1(aqiSum / float64(aqiN))
+		sum.AvgAQI = &v
+	}
 	if outcomeDays > 0 {
 		v := round1(float64(flareDays) * 100.0 / float64(outcomeDays))
 		sum.FlareRatePct = &v
 	}
+	sum.FlareEpisodes = countFlareEpisodes(dates, flareDates)
+	sum.ItchWakeupDays = itchWakeupDays
 
-	sum.Medications = sortFreq(medLabel, medDays, medEntries)
+	todayUTC := time.Now().UTC().Format("2006-01-02")
+	sum.Medications = sortFreqWithStreaks(medLabel, medDays, medEntries, todayUTC)
 	sum.BodyAreas = sortFreq(areaLabel, areaDays, areaEntries)
 	return sum, nil
+}
+
+func sortFreqWithStreaks(labels map[string]string, daySets map[string]map[string]bool, counts map[string]int, todayUTC string) []ItemFreq {
+	out := sortFreq(labels, daySets, counts)
+	todayT, _ := time.Parse("2006-01-02", todayUTC)
+	for i := range out {
+		k := strings.ToLower(out[i].Name)
+		dSet := daySets[k]
+		if len(dSet) == 0 {
+			continue
+		}
+		sorted := make([]string, 0, len(dSet))
+		for d := range dSet {
+			sorted = append(sorted, d)
+		}
+		sort.Strings(sorted)
+		lastDate := sorted[len(sorted)-1]
+		out[i].LastUsedDate = lastDate
+
+		if lastT, err := time.Parse("2006-01-02", lastDate); err == nil {
+			diff := int(todayT.Sub(lastT).Hours() / 24)
+			if diff < 0 {
+				diff = 0
+			}
+			out[i].DaysSinceLast = &diff
+			if diff <= 1 {
+				streak := 0
+				cur := lastT
+				for dSet[cur.Format("2006-01-02")] {
+					streak++
+					cur = cur.AddDate(0, 0, -1)
+				}
+				out[i].CurrentStreak = streak
+			}
+		}
+	}
+	return out
+}
+
+func countFlareEpisodes(sortedDates []string, flareDates map[string]bool) int {
+	episodes := 0
+	var prev time.Time
+	hasPrev := false
+	for _, d := range sortedDates {
+		if !flareDates[d] {
+			continue
+		}
+		cur, err := time.Parse("2006-01-02", d)
+		if err != nil {
+			continue
+		}
+		if !hasPrev || cur.Sub(prev).Hours()/24 > 2 {
+			episodes++
+		}
+		prev = cur
+		hasPrev = true
+	}
+	return episodes
+}
+
+// GetCalendarMonth aggregates daily heatmap data and flare wave counts for a YYYY-MM month.
+func (s *Store) GetCalendarMonth(ctx context.Context, userID, month string) (*CalendarMonth, error) {
+	month = strings.TrimSpace(month)
+	if month == "" {
+		month = time.Now().UTC().Format("2006-01")
+	}
+	firstDay, err := time.Parse("2006-01", month)
+	if err != nil {
+		return nil, fmt.Errorf("%w: month must be YYYY-MM", ErrInvalidInput)
+	}
+	lastDay := firstDay.AddDate(0, 1, -1)
+	fromDate := firstDay.Format("2006-01-02")
+	toDate := lastDay.Format("2006-01-02")
+
+	entries, _, err := s.ListEntries(ctx, userID, EntryFilter{
+		FromDate: fromDate,
+		ToDate:   toDate,
+		Limit:    500,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	cm := &CalendarMonth{
+		Month: month,
+		Days:  make([]CalendarDay, 0),
+	}
+	if len(entries) == 0 {
+		return cm, nil
+	}
+
+	byDate, dates := aggregateDays(entries, nil)
+	flareDates := make(map[string]bool)
+	for _, date := range dates {
+		d := byDate[date]
+		isFlare := d.isFlare()
+		if isFlare {
+			flareDates[date] = true
+			cm.FlareDays++
+		}
+		var maxItch *int
+		if d.hasItch {
+			v := d.maxItch
+			maxItch = &v
+		}
+		wokeUp := false
+		photoCount := 0
+		latestEntryID := ""
+		latestAt := ""
+		for _, e := range d.entries {
+			if e.WokeUpItching != nil && *e.WokeUpItching {
+				wokeUp = true
+			}
+			photoCount += len(e.Photos)
+			if e.LoggedAt >= latestAt {
+				latestAt = e.LoggedAt
+				latestEntryID = e.ID
+			}
+		}
+		cm.Days = append(cm.Days, CalendarDay{
+			Date:          date,
+			EntryCount:    len(d.entries),
+			AvgSkinScore:  roundPtr2(d.avgSkin()),
+			MaxItchScore:  maxItch,
+			IsFlare:       isFlare,
+			WokeUpItching: wokeUp,
+			PhotoCount:    photoCount,
+			LatestEntryID: latestEntryID,
+		})
+	}
+	cm.LoggedDays = len(cm.Days)
+	cm.FlareEpisodes = countFlareEpisodes(dates, flareDates)
+	return cm, nil
 }
 
 func sortFreq(labels map[string]string, daySets map[string]map[string]bool, counts map[string]int) []ItemFreq {

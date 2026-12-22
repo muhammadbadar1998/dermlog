@@ -40,12 +40,14 @@ mountScenery();
 const appRoot = document.getElementById('app');
 
 function parseRoute() {
-  const raw = (window.location.hash || '#log').replace(/^#\/?/, '').split('?')[0];
-  const [name, param] = raw.split('/');
+  const rawHash = (window.location.hash || '#log').replace(/^#\/?/, '');
+  const [pathPart, queryPart] = rawHash.split('?');
+  const [name, param] = pathPart.split('/');
+  const query = new URLSearchParams(queryPart || '');
   if (['log', 'history', 'report', 'situations', 'explore', 'settings', 'login'].includes(name)) {
-    return { name, param: param ? decodeURIComponent(param) : '' };
+    return { name, param: param ? decodeURIComponent(param) : '', query };
   }
-  return { name: 'log', param: '' };
+  return { name: 'log', param: '', query };
 }
 
 function navigate(hash) {
@@ -145,6 +147,7 @@ async function render() {
     user: state.user,
     navigate,
     param: route.param,
+    query: route.query,
     onLoggedOut: () => {
       state.user = null;
       window.location.hash = '#login';

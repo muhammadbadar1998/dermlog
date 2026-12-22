@@ -15,8 +15,9 @@ export async function renderSituationsView(container, { navigate }) {
     )
   ));
 
-  let activeTab = 'explore'; // 'explore' | 'ranking' | 'manage'
+  let activeTab = 'explore'; // 'explore' | 'ranking' | 'experiments' | 'manage'
   let switches = [];
+  let experiments = [];
   let suggestions = { body_areas: [], medications: [], substances: [] };
 
   const exploreState = {
@@ -36,12 +37,14 @@ export async function renderSituationsView(container, { navigate }) {
   };
 
   async function refreshMeta() {
-    const [swRes, sugRes] = await Promise.all([
+    const [swRes, sugRes, expRes] = await Promise.all([
       api.get('/api/switches'),
-      api.get('/api/entries/suggestions')
+      api.get('/api/entries/suggestions'),
+      api.get('/api/experiments').catch(() => ({ experiments: [] }))
     ]);
     switches = swRes.switches || [];
     suggestions = sugRes || suggestions;
+    experiments = (expRes && expRes.experiments) || [];
   }
 
   try {
@@ -58,9 +61,10 @@ export async function renderSituationsView(container, { navigate }) {
   const renderTabs = () => {
     clear(tabsBar);
     [
-      ['explore', 'Trigger Board'],
-      ['ranking', 'Impact Ranking'],
-      ['manage', `Manage Triggers (${switches.length})`]
+      ['explore', 'Board'],
+      ['ranking', 'Ranking'],
+      ['experiments', 'Experiments'],
+      ['manage', `Manage (${switches.length})`]
     ].forEach(([id, label]) => {
       tabsBar.appendChild(el('button', {
         type: 'button',
@@ -78,6 +82,7 @@ export async function renderSituationsView(container, { navigate }) {
     clear(bodyWrap);
     if (activeTab === 'explore') await renderExplore();
     else if (activeTab === 'ranking') await renderRanking();
+    else if (activeTab === 'experiments') renderExperiments();
     else renderManage();
   }
 
@@ -415,7 +420,147 @@ export async function renderSituationsView(container, { navigate }) {
     await loadRanking();
   }
 
-  // --- TAB 3: Manage Custom Switches + Retroactive Keyword Scan ---
+  // --- TAB 3: Routine Changes & Experiments (14d Before vs After) ---
+  function renderExperiments() {
+    const header = el('div', { class: 'row-between', style: { marginBottom: '12px', gap: '8px', flexWrap: 'wrap' } },
+      el('span', { class: 'card-muted', style: { fontSize: '13px' } }, 'Mark when you start a new cream, detergent, or habit to auto-compare 14 days before vs after.'),
+      el('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => openExperimentModal(null) }, '+ Log Change')
+    );
+
+    const list = el('div', { class: 'stack' });
+    if (experiments.length === 0) {
+      list.appendChild(el('div', { class: 'card empty-state' },
+        el('strong', {}, 'No routine changes logged yet'),
+        el('p', {}, 'Examples: Switched detergent, started bedroom humidifier, testing Vanicream instead of CeraVe.')
+      ));
+    } else {
+      const todayYMD = new Date().toISOString().slice(0, 10);
+      experiments.forEach((rc) => {
+        const imp = rc.impact || {};
+        const dateRange = rc.ended_on ? `${rc.started_on} → ${rc.ended_on}` : `Started ${rc.started_on} · Ongoing`;
+        const skinDeltaCls = imp.skin_delta === null || imp.skin_delta === undefined ? '' : (imp.skin_delta < 0 ? 'good' : (imp.skin_delta > 0 ? 'bad' : ''));
+        const itchDeltaCls = imp.itch_delta === null || imp.itch_delta === undefined ? '' : (imp.itch_delta < 0 ? 'good' : (imp.itch_delta > 0 ? 'bad' : ''));
+
+        list.appendChild(el('div', { class: 'card stack' },
+          el('div', { class: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+            el('div', { style: { minWidth: '0', flex: '1' } },
+              el('div', { class: 'row', style: { gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+                el('strong', { style: { fontSize: '14.5px' } }, rc.title),
+                el('span', { class: 'chip-badge' }, rc.category || 'Routine')
+              ),
+              el('div', { class: 'card-muted', style: { fontSize: '12px', marginTop: '2px' } }, dateRange)
+            ),
+            el('div', { class: 'row', style: { gap: '4px' } },
+              !rc.ended_on ? el('button', {
+                type: 'button', class: 'btn btn-sm',
+                onclick: async () => {
+                  try {
+                    const endDate = todayYMD >= rc.started_on ? todayYMD : rc.started_on;
+                    await api.put(`/api/experiments/${encodeURIComponent(rc.id)}`, {
+                      title: rc.title,
+                      category: rc.category || 'Routine',
+                      started_on: rc.started_on,
+                      ended_on: endDate,
+                      notes: rc.notes || ''
+                    });
+                    await refreshMeta();
+                    renderBody();
+                    toast('Marked as ended', 'success');
+                  } catch (err) {
+                    toast(err.message, 'error');
+                  }
+                }
+              }, 'End Today') : null,
+              el('button', { type: 'button', class: 'btn btn-sm', onclick: () => openExperimentModal(rc) }, 'Edit'),
+              el('button', {
+                type: 'button', class: 'btn btn-ghost btn-sm',
+                style: { color: 'var(--danger)' },
+                onclick: async () => {
+                  const ok = await confirmDialog(`Delete "${rc.title}"?`, 'This removes the experiment marker. Your journal entries stay intact.');
+                  if (!ok) return;
+                  try {
+                    await api.del(`/api/experiments/${encodeURIComponent(rc.id)}`);
+                    await refreshMeta();
+                    renderBody();
+                    toast('Routine change deleted');
+                  } catch (err) {
+                    toast(err.message, 'error');
+                  }
+                }
+              }, 'Delete')
+            )
+          ),
+          rc.notes ? el('div', { class: 'card-muted', style: { fontSize: '13px' } }, rc.notes) : null,
+          el('div', { class: 'exp-impact-row' },
+            el('span', { class: 'card-muted', style: { fontSize: '12px' } },
+              `14d before (${imp.before_days || 0}d) vs after (${imp.after_days || 0}d):`
+            ),
+            (imp.skin_delta !== null && imp.skin_delta !== undefined)
+              ? el('span', { class: `chip-badge ${skinDeltaCls}` }, `Skin ${fmtNum(imp.before_avg_skin)} → ${fmtNum(imp.after_avg_skin)} (${fmtDelta(imp.skin_delta)})`)
+              : el('span', { class: 'chip-badge' }, 'Need skin logs before & after'),
+            (imp.itch_delta !== null && imp.itch_delta !== undefined)
+              ? el('span', { class: `chip-badge ${itchDeltaCls}` }, `Itch ${fmtNum(imp.before_avg_itch)} → ${fmtNum(imp.after_avg_itch)} (${fmtDelta(imp.itch_delta)})`)
+              : null
+          )
+        ));
+      });
+    }
+
+    bodyWrap.append(header, list);
+  }
+
+  function openExperimentModal(existing) {
+    const todayYMD = new Date().toISOString().slice(0, 10);
+    const titleIn = el('input', { type: 'text', class: 'input', required: true, value: existing ? existing.title : '', placeholder: 'e.g. Fragrance-free detergent' });
+    const catIn = el('input', { type: 'text', class: 'input', value: existing ? existing.category : 'Routine', placeholder: 'e.g. Skincare, Household, Diet' });
+    const startIn = el('input', { type: 'date', class: 'input', required: true, value: existing ? existing.started_on : todayYMD });
+    const endIn = el('input', { type: 'date', class: 'input', value: existing ? (existing.ended_on || '') : '' });
+    const notesIn = el('textarea', { class: 'textarea', style: { minHeight: '68px' }, placeholder: 'Optional notes about this change' });
+    notesIn.value = existing ? (existing.notes || '') : '';
+
+    const close = openModal(el('form', {
+      class: 'stack',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const payload = {
+          title: titleIn.value.trim(),
+          category: catIn.value.trim() || 'Routine',
+          started_on: startIn.value,
+          ended_on: endIn.value,
+          notes: notesIn.value.trim()
+        };
+        try {
+          if (existing) {
+            await api.put(`/api/experiments/${encodeURIComponent(existing.id)}`, payload);
+            toast('Routine change updated', 'success');
+          } else {
+            await api.post('/api/experiments', payload);
+            toast('Routine change logged', 'success');
+          }
+          await refreshMeta();
+          renderBody();
+          close();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    },
+      el('h3', { style: { margin: '0' } }, existing ? 'Edit Routine Change' : 'Log Routine Change'),
+      el('div', { class: 'field' }, el('label', {}, 'What changed?'), titleIn),
+      el('div', { class: 'field' }, el('label', {}, 'Category'), catIn),
+      el('div', { class: 'grid-2' },
+        el('div', { class: 'field' }, el('label', {}, 'Start date'), startIn),
+        el('div', { class: 'field' }, el('label', {}, 'End date (optional)'), endIn)
+      ),
+      el('div', { class: 'field' }, el('label', {}, 'Notes'), notesIn),
+      el('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '6px' } },
+        el('button', { type: 'button', class: 'btn', onclick: () => close() }, 'Cancel'),
+        el('button', { type: 'submit', class: 'btn btn-primary' }, existing ? 'Save Changes' : 'Save Change')
+      )
+    ), { maxWidth: '460px' });
+  }
+
+  // --- TAB 4: Manage Custom Switches + Retroactive Keyword Scan ---
   function renderManage() {
     const header = el('div', { class: 'row-between', style: { marginBottom: '12px' } },
       el('span', { class: 'card-muted' }, 'Create custom triggers and scan your past free-text notes to tag them retroactively.'),

@@ -121,6 +121,16 @@ func nullableFloat(p *float64) any {
 	return *p
 }
 
+func nullableBool(p *bool) any {
+	if p == nil {
+		return nil
+	}
+	if *p {
+		return 1
+	}
+	return 0
+}
+
 func fromNullString(ns sql.NullString) string {
 	if !ns.Valid {
 		return ""
@@ -141,5 +151,13 @@ func fromNullFloat(nf sql.NullFloat64) *float64 {
 		return nil
 	}
 	v := nf.Float64
+	return &v
+}
+
+func fromNullBool(ni sql.NullInt64) *bool {
+	if !ni.Valid {
+		return nil
+	}
+	v := ni.Int64 != 0
 	return &v
 }

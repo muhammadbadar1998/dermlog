@@ -37,6 +37,7 @@ func toolDefinitions() []map[string]any {
 					"moisturizer_notes": map[string]any{"type": "string"},
 					"sleep_hours":       map[string]any{"type": "number", "minimum": 0, "maximum": 24},
 					"sleep_quality":     map[string]any{"type": "integer", "minimum": 1, "maximum": 5},
+					"woke_up_itching":   map[string]any{"type": "boolean", "description": "Optional: true if nighttime itch woke the user up."},
 					"resting_hr":        map[string]any{"type": "integer", "minimum": 25, "maximum": 240},
 					"hrv_ms":            map[string]any{"type": "number", "minimum": 0, "maximum": 500},
 					"cycle_phase":       map[string]any{"type": "string", "description": "Optional menstrual cycle phase (e.g. Period, Follicular, Ovulation, Luteal)."},
@@ -69,6 +70,7 @@ func toolDefinitions() []map[string]any {
 					"moisturizer_notes": map[string]any{"type": "string"},
 					"sleep_hours":       map[string]any{"type": "number", "minimum": 0, "maximum": 24},
 					"sleep_quality":     map[string]any{"type": "integer", "minimum": 1, "maximum": 5},
+					"woke_up_itching":   map[string]any{"type": "boolean", "description": "Optional: true if nighttime itch woke the user up."},
 					"resting_hr":        map[string]any{"type": "integer", "minimum": 25, "maximum": 240},
 					"hrv_ms":            map[string]any{"type": "number", "minimum": 0, "maximum": 500},
 					"cycle_phase":       map[string]any{"type": "string"},
@@ -176,13 +178,15 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			return err.Error(), true
 		}
 		summary14d, _ := s.store.GetPeriodSummary(ctx, user.ID, 14)
+		changes, _ := s.store.ListRoutineChanges(ctx, user.ID)
 		return mustJSON(map[string]any{
-			"today_utc":      time.Now().UTC().Format("2006-01-02"),
-			"weather_city":   user.WeatherCity,
-			"switches":       switches,
-			"suggestions":    sug,
-			"recent_entries": recent,
-			"summary_14d":    summary14d,
+			"today_utc":       time.Now().UTC().Format("2006-01-02"),
+			"weather_city":    user.WeatherCity,
+			"switches":        switches,
+			"suggestions":     sug,
+			"recent_entries":  recent,
+			"summary_14d":     summary14d,
+			"routine_changes": changes,
 		}), false
 
 	case "log_eczema_entry":
@@ -194,13 +198,22 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 		if err != nil {
 			return err.Error(), true
 		}
-		if s.weather != nil && in.WeatherTempC == nil && in.WeatherHumidity == nil && user.WeatherLat != nil && user.WeatherLon != nil {
+		if s.weather != nil && isCurrentLogDate(in.LocalDate) && in.WeatherTempC == nil && in.WeatherHumidity == nil && user.WeatherLat != nil && user.WeatherLon != nil {
 			if snap, err := s.weather.FetchCurrent(ctx, *user.WeatherLat, *user.WeatherLon); err == nil && snap != nil {
 				t := snap.TempC
 				h := snap.Humidity
 				in.WeatherTempC = &t
 				in.WeatherHumidity = &h
 				in.WeatherSummary = snap.Summary
+				if snap.AQI != nil {
+					aqi := *snap.AQI
+					in.WeatherAQI = &aqi
+				}
+				in.WeatherPollenLevel = snap.PollenLevel
+				if snap.PollenMax != nil {
+					pm := *snap.PollenMax
+					in.WeatherPollenMax = &pm
+				}
 			}
 		}
 		in.Switches = resolveSwitchStates(in.Switches, switches)
@@ -228,6 +241,7 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			MoisturizerNotes *string        `json:"moisturizer_notes"`
 			SleepHours       *float64       `json:"sleep_hours"`
 			SleepQuality     *int           `json:"sleep_quality"`
+			WokeUpItching    *bool          `json:"woke_up_itching"`
 			RestingHR        *int           `json:"resting_hr"`
 			HRVMs            *float64       `json:"hrv_ms"`
 			CyclePhase       *string        `json:"cycle_phase"`
@@ -261,6 +275,7 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			MoisturizerNotes: existing.MoisturizerNotes,
 			SleepHours:       existing.SleepHours,
 			SleepQuality:     existing.SleepQuality,
+			WokeUpItching:    existing.WokeUpItching,
 			RestingHR:        existing.RestingHR,
 			HRVMs:            existing.HRVMs,
 			CyclePhase:       existing.CyclePhase,
@@ -297,6 +312,9 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 		}
 		if patch.SleepQuality != nil {
 			merged.SleepQuality = patch.SleepQuality
+		}
+		if patch.WokeUpItching != nil {
+			merged.WokeUpItching = patch.WokeUpItching
 		}
 		if patch.RestingHR != nil {
 			merged.RestingHR = patch.RestingHR
@@ -463,4 +481,18 @@ func mustJSON(v any) string {
 		return "{}"
 	}
 	return string(b)
+}
+
+func isCurrentLogDate(localDate string) bool {
+	localDate = strings.TrimSpace(localDate)
+	if localDate == "" {
+		return true
+	}
+	dt, err := time.Parse("2006-01-02", localDate)
+	if err != nil {
+		return false
+	}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	diffDays := dt.Sub(today).Hours() / 24
+	return diffDays >= -1.0 && diffDays <= 1.0
 }

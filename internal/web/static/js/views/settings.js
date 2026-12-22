@@ -145,8 +145,8 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
 function renderWeatherCard(wrap, user) {
   const statusEl = el('div', { class: 'card-muted', style: { fontSize: '13px' } },
     user.weather_city
-      ? `Auto-tagging weather & humidity for: ${user.weather_city}`
-      : 'Not set yet. Use your location or search a city so every new log records local temperature & humidity.'
+      ? `Auto-tagging weather, humidity, air quality & pollen for: ${user.weather_city}`
+      : 'Not set yet. Dry air, pollution, and pollen are common eczema triggers — set an approximate city (~1 km) so every new log shows and saves local conditions automatically.'
   );
   const clearBtn = el('button', {
     type: 'button', class: 'btn btn-ghost btn-sm',
@@ -176,7 +176,7 @@ function renderWeatherCard(wrap, user) {
       weather_lon: loc.longitude
     });
     Object.assign(user, saved.user);
-    statusEl.textContent = `Auto-tagging weather & humidity for: ${user.weather_city}`;
+    statusEl.textContent = `Auto-tagging weather, humidity, air quality & pollen for: ${user.weather_city}`;
     clearBtn.hidden = !user.weather_city;
     clear(resultsWrap);
     queryIn.value = '';
@@ -250,13 +250,13 @@ function renderWeatherCard(wrap, user) {
 
   wrap.appendChild(el('div', { class: 'card stack' },
     el('div', { class: 'row-between' },
-      el('h2', { class: 'card-title', style: { margin: '0' } }, 'Local Weather & Humidity'),
+      el('h2', { class: 'card-title', style: { margin: '0' } }, 'Local Weather, Air Quality & Pollen'),
       clearBtn
     ),
     statusEl,
     locateBtn ? el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
       locateBtn,
-      el('span', { class: 'card-muted', style: { fontSize: '12px' } }, 'Rounded to ~1 km for privacy')
+      el('span', { class: 'card-muted', style: { fontSize: '12px' } }, 'Only used to attach weather/AQI/pollen to logs · rounded to ~1 km')
     ) : null,
     el('form', { class: 'row', onsubmit: search },
       queryIn,

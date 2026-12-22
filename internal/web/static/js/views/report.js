@@ -55,15 +55,16 @@ export async function renderReportView(container, { navigate }) {
     const fromYMD = fromDate.toISOString().slice(0, 10);
 
     try {
-      const [summary, analyzeRes, rankSame, rankNext, photosRes] = await Promise.all([
+      const [summary, analyzeRes, rankSame, rankNext, photosRes, expRes] = await Promise.all([
         api.get(`/api/entries/summary?days=${days}`),
         api.post('/api/insights/analyze', { from_date: fromYMD, lag_days: 0 }),
         api.get(`/api/insights/ranking?days=${days}&lag_days=0&include_keywords=1`),
         api.get(`/api/insights/ranking?days=${days}&lag_days=1&include_keywords=1`),
-        includePhotos ? api.get('/api/photos') : Promise.resolve({ photos: [] })
+        includePhotos ? api.get('/api/photos') : Promise.resolve({ photos: [] }),
+        api.get('/api/experiments').catch(() => ({ experiments: [] }))
       ]);
 
-      renderReport(summary, analyzeRes, rankSame.ranking || [], rankNext.ranking || [], photosRes.photos || [], fromYMD);
+      renderReport(summary, analyzeRes, rankSame.ranking || [], rankNext.ranking || [], photosRes.photos || [], (expRes && expRes.experiments) || [], fromYMD);
     } catch (err) {
       clear(reportWrap);
       reportWrap.appendChild(el('div', { class: 'card alert-error' }, err.message));
@@ -71,7 +72,7 @@ export async function renderReportView(container, { navigate }) {
     }
   }
 
-  function renderReport(sum, analyze, rankSame, rankNext, allPhotos, fromYMD) {
+  function renderReport(sum, analyze, rankSame, rankNext, allPhotos, experiments, fromYMD) {
     clear(reportWrap);
     const today = new Date().toISOString().slice(0, 10);
 
@@ -92,7 +93,9 @@ export async function renderReportView(container, { navigate }) {
         el('div', { class: 'stat-box' },
           el('div', { class: 'stat-label' }, 'Avg Itch'),
           el('div', { class: 'stat-value' }, fmtNum(sum.avg_itch_score, '/10')),
-          el('div', { class: 'stat-sub' }, `Flare rate: ${fmtNum(sum.flare_rate_pct, '%')}`)
+          el('div', { class: 'stat-sub' },
+            `Flare rate: ${fmtNum(sum.flare_rate_pct, '%')} · ${sum.flare_episodes || 0} wave${sum.flare_episodes === 1 ? '' : 's'}${sum.itch_wakeup_days ? ` · ${sum.itch_wakeup_days} itch night${sum.itch_wakeup_days === 1 ? '' : 's'}` : ''}`
+          )
         ),
         el('div', { class: 'stat-box' },
           el('div', { class: 'stat-label' }, 'Moisturizing'),
@@ -122,11 +125,16 @@ export async function renderReportView(container, { navigate }) {
         medList.length === 0
           ? el('div', { class: 'card-muted' }, 'No medications logged in this period.')
           : el('table', { class: 'report-table' },
-              el('thead', {}, el('tr', {}, el('th', {}, 'Medication / Cream'), el('th', {}, 'Days'), el('th', {}, 'Logs'))),
+              el('thead', {}, el('tr', {}, el('th', {}, 'Medication / Cream'), el('th', {}, 'Days'), el('th', {}, 'Streak / Last'), el('th', {}, 'Logs'))),
               el('tbody', {},
-                ...medList.map((m) =>
-                  el('tr', {}, el('td', {}, m.name), el('td', {}, `${m.days} / ${days}`), el('td', {}, String(m.entry_count)))
-                )
+                ...medList.map((m) => {
+                  const streakStr = m.current_streak && m.current_streak >= 2
+                    ? `${m.current_streak}d streak`
+                    : (m.days_since_last !== undefined && m.days_since_last !== null
+                      ? (m.days_since_last === 0 ? 'today' : `${m.days_since_last}d ago`)
+                      : '—');
+                  return el('tr', {}, el('td', {}, m.name), el('td', {}, `${m.days} / ${days}`), el('td', {}, streakStr), el('td', {}, String(m.entry_count)));
+                })
               )
             )
       ),
@@ -172,6 +180,27 @@ export async function renderReportView(container, { navigate }) {
       buildRankTable('Trigger Correlations (Same Day)', rankSame),
       buildRankTable('Trigger Correlations (Next Day +1d)', rankNext)
     ));
+
+    // Routine changes / experiments
+    if (experiments && experiments.length > 0) {
+      reportWrap.appendChild(el('div', { class: 'card stack' },
+        el('h3', { class: 'card-title' }, 'Routine Changes & Experiments (14d Before vs After)'),
+        el('table', { class: 'report-table' },
+          el('thead', {}, el('tr', {}, el('th', {}, 'Change'), el('th', {}, 'Started'), el('th', {}, 'Skin Δ'), el('th', {}, 'Itch Δ'))),
+          el('tbody', {},
+            ...experiments.map((rc) => {
+              const imp = rc.impact || {};
+              return el('tr', {},
+                el('td', {}, rc.title),
+                el('td', {}, rc.started_on),
+                el('td', { class: imp.skin_delta < 0 ? 'delta-good' : (imp.skin_delta > 0 ? 'delta-bad' : '') }, fmtDelta(imp.skin_delta)),
+                el('td', { class: imp.itch_delta < 0 ? 'delta-good' : (imp.itch_delta > 0 ? 'delta-bad' : '') }, fmtDelta(imp.itch_delta))
+              );
+            })
+          )
+        )
+      ));
+    }
 
     // Optional Photos section (pick earliest and latest in period per area, max 6)
     if (includePhotos) {

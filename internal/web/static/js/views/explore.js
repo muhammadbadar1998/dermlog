@@ -13,13 +13,16 @@ const Y_METRICS = [
   { id: 'moisturizer', label: 'Times Moisturized', short: 'Moist.', max: null, unit: '×', lowerBetter: false },
   { id: 'sleep', label: 'Sleep Hours', short: 'Sleep', max: null, unit: 'h', lowerBetter: false },
   { id: 'rhr', label: 'Resting HR (bpm)', short: 'RHR', max: null, unit: ' bpm', lowerBetter: true },
-  { id: 'hrv', label: 'HRV (ms)', short: 'HRV', max: null, unit: ' ms', lowerBetter: false }
+  { id: 'hrv', label: 'HRV (ms)', short: 'HRV', max: null, unit: ' ms', lowerBetter: false },
+  { id: 'aqi', label: 'Air Quality (US AQI)', short: 'AQI', max: null, unit: '', lowerBetter: true },
+  { id: 'itch_wakeup', label: 'Nighttime Itch Wake-Up (%)', short: 'Wake-Up %', max: 100, unit: '%', lowerBetter: true }
 ];
 
 const X_NUMERIC = [
   { id: 'sleep', label: 'Sleep Hours', short: 'Sleep', unit: 'h' },
   { id: 'humidity', label: 'Humidity (%)', short: 'Humidity', unit: '%' },
   { id: 'temp', label: 'Temperature (°C)', short: 'Temp', unit: '°C' },
+  { id: 'aqi', label: 'Air Quality (US AQI)', short: 'AQI', unit: '' },
   { id: 'moisturizer', label: 'Times Moisturized', short: 'Moist.', unit: '×' },
   { id: 'rhr', label: 'Resting HR (bpm)', short: 'RHR', unit: ' bpm' },
   { id: 'hrv', label: 'HRV (ms)', short: 'HRV', unit: ' ms' },
@@ -35,6 +38,9 @@ const BASE_GROUPS = [
   { id: 'weekday', label: 'Day of Week' },
   { id: 'sleep_bucket', label: 'Sleep Bucket (<6h / 6–7.5h / 7.5h+)' },
   { id: 'humidity_bucket', label: 'Humidity Bucket (Dry / Mid / Humid)' },
+  { id: 'aqi_bucket', label: 'Air Quality (Good / Mod / High)' },
+  { id: 'pollen_level', label: 'Pollen Level' },
+  { id: 'woke_up_itching', label: 'Nighttime Itch Wake-Up' },
   { id: 'moist_bucket', label: 'Moisturizer Bucket (0× / 1–2× / 3×+)' },
   { id: 'body_area', label: 'Body Area' },
   { id: 'medication', label: 'Medication / Cream' }
@@ -43,6 +49,8 @@ const BASE_GROUPS = [
 const PRESETS = [
   { label: 'Sleep vs Skin', chart: 'scatter', y: 'skin', xNum: 'sleep', lag: 1 },
   { label: 'Humidity vs Skin', chart: 'bar', y: 'skin', group: 'humidity_bucket', lag: 0 },
+  { label: 'AQI vs Skin', chart: 'scatter', y: 'skin', xNum: 'aqi', lag: 0 },
+  { label: 'Itch Wake-Up', chart: 'bar', y: 'skin', group: 'woke_up_itching', lag: 0 },
   { label: 'Moisturizing vs Skin', chart: 'bar', y: 'skin', group: 'moist_bucket', lag: 0 },
   { label: 'HRV vs Skin', chart: 'scatter', y: 'skin', xNum: 'hrv', lag: 0 },
   { label: 'Cycle Phase', chart: 'bar', y: 'skin', group: 'cycle_phase', lag: 0 },
@@ -90,6 +98,10 @@ function aggregateDaily(entries) {
         tempSum: 0, tempN: 0,
         rhrSum: 0, rhrN: 0,
         hrvSum: 0, hrvN: 0,
+        aqiSum: 0, aqiN: 0,
+        pollenLevels: new Set(),
+        hasWakeup: false,
+        wokeUp: false,
         cyclePhases: new Set(),
         moods: new Set(),
         bodyAreas: new Set(),
@@ -111,6 +123,12 @@ function aggregateDaily(entries) {
     if (e.weather_temp_c !== null && e.weather_temp_c !== undefined) { d.tempSum += e.weather_temp_c; d.tempN++; }
     if (e.resting_hr !== null && e.resting_hr !== undefined) { d.rhrSum += e.resting_hr; d.rhrN++; }
     if (e.hrv_ms !== null && e.hrv_ms !== undefined) { d.hrvSum += e.hrv_ms; d.hrvN++; }
+    if (e.weather_aqi !== null && e.weather_aqi !== undefined) { d.aqiSum += e.weather_aqi; d.aqiN++; }
+    if (e.weather_pollen_level) d.pollenLevels.add(e.weather_pollen_level);
+    if (e.woke_up_itching !== null && e.woke_up_itching !== undefined) {
+      d.hasWakeup = true;
+      if (e.woke_up_itching) d.wokeUp = true;
+    }
     if (e.cycle_phase) d.cyclePhases.add(e.cycle_phase);
     if (e.mood) d.moods.add(e.mood);
     for (const a of (e.body_areas || [])) d.bodyAreas.add(a);
@@ -143,6 +161,10 @@ function aggregateDaily(entries) {
       temp: d.tempN > 0 ? d.tempSum / d.tempN : null,
       rhr: d.rhrN > 0 ? d.rhrSum / d.rhrN : null,
       hrv: d.hrvN > 0 ? d.hrvSum / d.hrvN : null,
+      aqi: d.aqiN > 0 ? d.aqiSum / d.aqiN : null,
+      itch_wakeup: d.hasWakeup ? (d.wokeUp ? 100 : 0) : null,
+      pollenLevels: [...d.pollenLevels],
+      wokeUpItching: d.hasWakeup ? d.wokeUp : null,
       cyclePhases: [...d.cyclePhases],
       moods: [...d.moods],
       bodyAreas: [...d.bodyAreas],
@@ -176,6 +198,16 @@ function groupLabelsForDay(day, groupId) {
       if (day.humidity < 40) return ['Dry (<40%)'];
       if (day.humidity < 60) return ['Moderate (40–59%)'];
       return ['Humid (60%+)'];
+    case 'aqi_bucket':
+      if (day.aqi === null) return [];
+      if (day.aqi <= 50) return ['Good (0–50)'];
+      if (day.aqi <= 100) return ['Moderate (51–100)'];
+      return ['Unhealthy (100+)'];
+    case 'pollen_level':
+      return day.pollenLevels || [];
+    case 'woke_up_itching':
+      if (day.wokeUpItching === null || day.wokeUpItching === undefined) return [];
+      return [day.wokeUpItching ? 'Woke up itching' : 'Slept without itch'];
     case 'moist_bucket':
       if (day.moisturizer === 0) return ['0×'];
       if (day.moisturizer <= 2) return ['1–2×'];
@@ -231,13 +263,16 @@ export async function renderExploreView(container) {
 
   let entries = [];
   let switches = [];
+  let experiments = [];
   try {
-    const [entRes, swRes] = await Promise.all([
+    const [entRes, swRes, expRes] = await Promise.all([
       api.get('/api/entries?limit=500'),
-      api.get('/api/switches')
+      api.get('/api/switches'),
+      api.get('/api/experiments').catch(() => ({ experiments: [] }))
     ]);
     entries = (entRes && entRes.entries) || [];
     switches = (swRes && swRes.switches) || [];
+    experiments = (expRes && expRes.experiments) || [];
   } catch (err) {
     loading.textContent = `Could not load data: ${err.message}`;
     return;
@@ -445,6 +480,37 @@ export async function renderExploreView(container) {
 
     drawSeries(yMeta.id, yMin, yMax, 'var(--primary)', false);
     if (ovMeta && ovVals.length > 0) drawSeries(ovMeta.id, ovMin, ovMax, 'var(--accent)', true);
+
+    // Draw vertical milestone markers for routine changes / experiments
+    if (experiments.length > 0 && n >= 2) {
+      const firstDate = days[0].date;
+      const lastDate = days[n - 1].date;
+      experiments.forEach((rc) => {
+        if (!rc.started_on || rc.started_on < firstDate || rc.started_on > lastDate) return;
+        let idx = days.findIndex((d) => d.date >= rc.started_on);
+        if (idx < 0) return;
+        const mx = xFor(idx);
+        const line = svgEl('line', {
+          x1: mx, y1: pad.top, x2: mx, y2: pad.top + plotH,
+          stroke: 'var(--warn)', 'stroke-width': 1.5, 'stroke-dasharray': '3 3', opacity: 0.85,
+          style: 'cursor:pointer'
+        });
+        const tag = svgEl('text', {
+          x: mx, y: pad.top - 6, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': '700', fill: 'var(--warn)',
+          style: 'cursor:pointer'
+        });
+        tag.textContent = rc.title.length > 12 ? rc.title.slice(0, 12) + '…' : rc.title;
+        const showExp = () => {
+          tooltip.textContent = `Experiment started ${rc.started_on}: ${rc.title}`;
+        };
+        line.addEventListener('mouseenter', showExp);
+        line.addEventListener('click', showExp);
+        tag.addEventListener('mouseenter', showExp);
+        tag.addEventListener('click', showExp);
+        svg.appendChild(line);
+        svg.appendChild(tag);
+      });
+    }
 
     days.forEach((d, i) => {
       const describe = () => {

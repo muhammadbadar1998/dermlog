@@ -317,3 +317,104 @@ func TestEntriesSwitchesScanBulkTagAndExport(t *testing.T) {
 		t.Fatalf("expected 3 avg moisturizer/day, got %v", sum.AvgMoisturizerPerDay)
 	}
 }
+
+func TestCalendarStreaksAndExperiments(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	user, err := st.AuthorizeAndUpsertOAuthUser(ctx, store.OAuthIdentity{
+		GoogleSub: "sub-cal-1",
+		Email:     "cal@example.com",
+		Name:      "Cal User",
+	}, "", map[string]bool{"cal@example.com": true})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	boolPtr := func(v bool) *bool { return &v }
+
+	// Seed entries across a routine change started on 2026-12-10
+	seed := []store.EntryInput{
+		{LoggedAt: "2026-12-03T10:00:00Z", LocalDate: "2026-12-03", SkinScore: intPtr(8), ItchScore: intPtr(7), WokeUpItching: boolPtr(true), WeatherAQI: intPtr(65), WeatherPollenLevel: "High", WeatherPollenMax: floatPtr(72.5), Medications: []string{"Hydrocortisone"}},
+		{LoggedAt: "2026-12-04T10:00:00Z", LocalDate: "2026-12-04", SkinScore: intPtr(7), ItchScore: intPtr(6), Medications: []string{"Hydrocortisone"}},
+		{LoggedAt: "2026-12-09T10:00:00Z", LocalDate: "2026-12-09", SkinScore: intPtr(8), ItchScore: intPtr(8), Medications: []string{"Hydrocortisone"}},
+		{LoggedAt: "2026-12-10T10:00:00Z", LocalDate: "2026-12-10", SkinScore: intPtr(4), ItchScore: intPtr(3), WokeUpItching: boolPtr(false), WeatherAQI: intPtr(25)},
+		{LoggedAt: "2026-12-12T10:00:00Z", LocalDate: "2026-12-12", SkinScore: intPtr(2), ItchScore: intPtr(1)},
+	}
+	for _, s := range seed {
+		if _, err := st.CreateEntry(ctx, user.ID, s); err != nil {
+			t.Fatalf("seed entry %s: %v", s.LocalDate, err)
+		}
+	}
+
+	// Verify roundtrip of new fields
+	all, err := st.ListAllEntriesForUser(ctx, user.ID)
+	if err != nil || len(all) != 5 {
+		t.Fatalf("expected 5 entries, got %d err=%v", len(all), err)
+	}
+	if all[0].WokeUpItching == nil || !*all[0].WokeUpItching || all[0].WeatherAQI == nil || *all[0].WeatherAQI != 65 || all[0].WeatherPollenLevel != "High" {
+		t.Fatalf("unexpected new field roundtrip: %+v", all[0])
+	}
+
+	// Verify calendar month and flare wave grouping (Dec 3-4 = wave 1, Dec 9 = wave 2)
+	cal, err := st.GetCalendarMonth(ctx, user.ID, "2026-12")
+	if err != nil {
+		t.Fatalf("GetCalendarMonth: %v", err)
+	}
+	if cal.LoggedDays != 5 || cal.FlareDays != 3 || cal.FlareEpisodes != 2 {
+		t.Fatalf("unexpected calendar stats: logged=%d flareDays=%d episodes=%d", cal.LoggedDays, cal.FlareDays, cal.FlareEpisodes)
+	}
+	if !cal.Days[0].WokeUpItching {
+		t.Fatalf("expected WokeUpItching on 2026-12-03")
+	}
+
+	// Verify summary stats (avg AQI, itch wakeup days, flare episodes)
+	sum, err := st.GetPeriodSummary(ctx, user.ID, 0)
+	if err != nil {
+		t.Fatalf("GetPeriodSummary: %v", err)
+	}
+	if sum.ItchWakeupDays != 1 || sum.FlareEpisodes != 2 {
+		t.Fatalf("unexpected summary wakeup/episodes: %+v", sum)
+	}
+	if sum.AvgAQI == nil || *sum.AvgAQI != 45 {
+		t.Fatalf("expected AvgAQI 45, got %+v", sum.AvgAQI)
+	}
+	if len(sum.Medications) != 1 || sum.Medications[0].LastUsedDate != "2026-12-09" {
+		t.Fatalf("unexpected medication streak metadata: %+v", sum.Medications)
+	}
+
+	// Routine changes CRUD + 14-day before/after impact
+	rc, err := st.CreateRoutineChange(ctx, user.ID, store.RoutineChangeInput{
+		Title:     "Fragrance-free detergent",
+		Category:  "Household",
+		StartedOn: "2026-12-10",
+		Notes:     "Switched entire laundry routine",
+	})
+	if err != nil {
+		t.Fatalf("CreateRoutineChange: %v", err)
+	}
+	if rc.Impact == nil || rc.Impact.BeforeDays != 3 || rc.Impact.AfterDays != 2 {
+		t.Fatalf("unexpected impact counts: %+v", rc.Impact)
+	}
+	if rc.Impact.SkinDelta == nil || *rc.Impact.SkinDelta >= 0 {
+		t.Fatalf("expected negative (improved) skin delta, got %+v", rc.Impact)
+	}
+
+	// Update + Delete
+	updated, err := st.UpdateRoutineChange(ctx, user.ID, rc.ID, store.RoutineChangeInput{
+		Title:     "Free & Clear detergent",
+		Category:  "Household",
+		StartedOn: "2026-12-10",
+		EndedOn:   "2026-12-20",
+	})
+	if err != nil || updated.Title != "Free & Clear detergent" || updated.EndedOn != "2026-12-20" {
+		t.Fatalf("UpdateRoutineChange failed: %+v err=%v", updated, err)
+	}
+	if err := st.DeleteRoutineChange(ctx, user.ID, rc.ID); err != nil {
+		t.Fatalf("DeleteRoutineChange failed: %v", err)
+	}
+	list, err := st.ListRoutineChanges(ctx, user.ID)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("expected empty routine changes after delete, got %+v err=%v", list, err)
+	}
+}

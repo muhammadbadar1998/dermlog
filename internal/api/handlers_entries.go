@@ -4,10 +4,25 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"dermlog/internal/auth"
 	"dermlog/internal/store"
 )
+
+func isCurrentLogDate(localDate string) bool {
+	localDate = strings.TrimSpace(localDate)
+	if localDate == "" {
+		return true
+	}
+	dt, err := time.Parse("2006-01-02", localDate)
+	if err != nil {
+		return false
+	}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	diffDays := dt.Sub(today).Hours() / 24
+	return diffDays >= -1.0 && diffDays <= 1.0
+}
 
 func (s *Server) handleListEntries(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
@@ -137,6 +152,17 @@ func (s *Server) handleGetSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sum)
 }
 
+func (s *Server) handleGetCalendar(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	month := strings.TrimSpace(r.URL.Query().Get("month"))
+	cal, err := s.store.GetCalendarMonth(r.Context(), u.ID, month)
+	if err != nil {
+		handleStoreErr(w, err, "get calendar month")
+		return
+	}
+	writeJSON(w, http.StatusOK, cal)
+}
+
 func (s *Server) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
 	var in store.EntryInput
@@ -144,14 +170,23 @@ func (s *Server) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
-	// Auto-tag local weather & humidity if user saved a city and none were supplied.
-	if s.weather != nil && in.WeatherTempC == nil && in.WeatherHumidity == nil && u.WeatherLat != nil && u.WeatherLon != nil {
+	// Auto-tag local weather, humidity, AQI & pollen only for current dates (not historical backfills).
+	if s.weather != nil && isCurrentLogDate(in.LocalDate) && in.WeatherTempC == nil && in.WeatherHumidity == nil && u.WeatherLat != nil && u.WeatherLon != nil {
 		if snap, err := s.weather.FetchCurrent(r.Context(), *u.WeatherLat, *u.WeatherLon); err == nil && snap != nil {
 			t := snap.TempC
 			h := snap.Humidity
 			in.WeatherTempC = &t
 			in.WeatherHumidity = &h
 			in.WeatherSummary = snap.Summary
+			if snap.AQI != nil {
+				aqi := *snap.AQI
+				in.WeatherAQI = &aqi
+			}
+			in.WeatherPollenLevel = snap.PollenLevel
+			if snap.PollenMax != nil {
+				pm := *snap.PollenMax
+				in.WeatherPollenMax = &pm
+			}
 		} else if err != nil {
 			slog.Warn("weather fetch skipped", "user_id", u.ID, "err", err)
 		}

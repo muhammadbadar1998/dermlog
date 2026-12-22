@@ -201,3 +201,27 @@ func (s *Server) handleWeatherReverse(w http.ResponseWriter, r *http.Request) {
 		"longitude": lon,
 	})
 }
+
+func (s *Server) handleWeatherCurrent(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	if u.WeatherLat == nil || u.WeatherLon == nil || s.weather == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false})
+		return
+	}
+	snap, err := s.weather.FetchCurrent(r.Context(), *u.WeatherLat, *u.WeatherLon)
+	if err != nil {
+		slog.Warn("current weather preview failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"configured":  true,
+			"city":        u.WeatherCity,
+			"snapshot":    nil,
+			"unavailable": true,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"configured": true,
+		"city":       u.WeatherCity,
+		"snapshot":   snap,
+	})
+}

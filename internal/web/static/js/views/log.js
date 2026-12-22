@@ -27,9 +27,31 @@ function skinSeverityLabel(score) {
   return `${score} · Severe Flare`;
 }
 
-export async function renderLogView(container, { user, param, navigate }) {
+function isCurrentLocalDate(ymd) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return true;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const target = Date.UTC(y, (m || 1) - 1, d || 1);
+  const now = new Date();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const diffDays = (target - today) / 86400000;
+  return diffDays >= -1 && diffDays <= 1;
+}
+
+function formatWeatherParts(tempC, humidity, summary, aqi, pollenLevel) {
+  const parts = [];
+  if (tempC !== null && tempC !== undefined) parts.push(`${Math.round(tempC)}°C`);
+  if (humidity !== null && humidity !== undefined) parts.push(`${humidity}% RH`);
+  if (summary) parts.push(summary);
+  if (aqi !== null && aqi !== undefined) parts.push(`AQI ${aqi}`);
+  if (pollenLevel) parts.push(`${pollenLevel} pollen`);
+  return parts;
+}
+
+export async function renderLogView(container, { user, param, query, navigate }) {
   const editingId = param || '';
   const isEditing = Boolean(editingId);
+  const queryDate = (!isEditing && query && query.get('date')) || '';
+  const backfillDate = /^\d{4}-\d{2}-\d{2}$/.test(queryDate) ? queryDate : '';
 
   container.appendChild(el('div', { class: 'page-header' },
     el('div', {},
@@ -39,63 +61,8 @@ export async function renderLogView(container, { user, param, navigate }) {
     isEditing ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => navigate('#history') }, 'Back to History') : null
   ));
 
-  if (!isEditing && user && !user.weather_city && !localStorage.getItem('dermlog-weather-prompt-dismissed') && navigator.geolocation) {
-    const promptBtn = el('button', {
-      type: 'button', class: 'btn btn-primary btn-sm',
-      onclick: () => {
-        promptBtn.disabled = true;
-        promptBtn.textContent = 'Locating…';
-        navigator.geolocation.getCurrentPosition(
-          async (pos) => {
-            try {
-              const { latitude, longitude } = pos.coords;
-              const loc = await api.get(`/api/weather/reverse?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`);
-              const saved = await api.put('/api/me/preferences', {
-                weather_city: loc.label,
-                weather_lat: loc.latitude,
-                weather_lon: loc.longitude
-              });
-              Object.assign(user, saved.user);
-              promptCard.remove();
-              toast(`Weather location saved: ${loc.label}`, 'success');
-            } catch (err) {
-              promptBtn.disabled = false;
-              promptBtn.textContent = 'Use My Location';
-              toast(err.message || 'Could not save location', 'error');
-            }
-          },
-          (geoErr) => {
-            promptBtn.disabled = false;
-            promptBtn.textContent = 'Use My Location';
-            if (geoErr && geoErr.code === 1) {
-              toast('Location permission denied — you can set a city in Settings anytime.', 'error');
-            } else {
-              toast('Location unavailable — you can set a city in Settings anytime.', 'error');
-            }
-          },
-          { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 }
-        );
-      }
-    }, 'Use My Location');
-
-    const promptCard = el('div', { class: 'alert alert-info row-between', style: { flexWrap: 'wrap', gap: '10px' } },
-      el('div', {},
-        el('div', { style: { fontWeight: '600', fontSize: '13.5px' } }, 'Auto-tag local weather & humidity on your logs?'),
-        el('div', { style: { fontSize: '12px', opacity: '0.85' } }, 'Coordinates are rounded to ~1 km for privacy. You can change this anytime in Settings.')
-      ),
-      el('div', { class: 'row', style: { gap: '8px' } },
-        promptBtn,
-        el('button', {
-          type: 'button', class: 'btn btn-ghost btn-sm',
-          onclick: () => {
-            localStorage.setItem('dermlog-weather-prompt-dismissed', '1');
-            promptCard.remove();
-          }
-        }, 'Not now')
-      )
-    );
-    container.appendChild(promptCard);
-  }
+  const weatherSlot = el('div', { class: 'weather-slot' });
+  container.appendChild(weatherSlot);
 
   const loading = el('div', { class: 'card card-muted' }, 'Loading form…');
   container.appendChild(loading);
@@ -104,21 +71,26 @@ export async function renderLogView(container, { user, param, navigate }) {
   let switches = [];
   let existing = null;
   let latestEntry = null;
+  let summaryMeds = [];
   let healthStatus = { connected: false };
+  let weatherPreview = null;
 
   try {
-    const [sugRes, swRes, entRes, sumRes, hsRes] = await Promise.all([
+    const [sugRes, swRes, entRes, sumRes, hsRes, wpRes] = await Promise.all([
       api.get('/api/entries/suggestions'),
       api.get('/api/switches'),
       isEditing ? api.get(`/api/entries/${encodeURIComponent(editingId)}`) : Promise.resolve(null),
       !isEditing ? api.get('/api/entries/summary?days=14').catch(() => null) : Promise.resolve(null),
-      api.get('/api/health/status').catch(() => ({ connected: false }))
+      api.get('/api/health/status').catch(() => ({ connected: false })),
+      (!isEditing && user && user.weather_city) ? api.get('/api/weather/current').catch(() => ({ configured: true, city: user.weather_city, snapshot: null, unavailable: true })) : Promise.resolve(null)
     ]);
     suggestions = sugRes || suggestions;
     switches = (swRes && swRes.switches) || [];
     existing = entRes ? entRes.entry : null;
     latestEntry = sumRes && sumRes.latest_entry ? sumRes.latest_entry : null;
+    summaryMeds = (sumRes && sumRes.medications) || [];
     healthStatus = hsRes || healthStatus;
+    weatherPreview = wpRes;
   } catch (err) {
     loading.textContent = `Could not load form: ${err.message}`;
     return;
@@ -128,7 +100,7 @@ export async function renderLogView(container, { user, param, navigate }) {
   // Form state
   const initDate = existing ? new Date(existing.logged_at) : new Date();
   const state = {
-    localDate: existing ? existing.local_date : toLocalDateInput(initDate),
+    localDate: existing ? existing.local_date : (backfillDate || toLocalDateInput(initDate)),
     localTime: toLocalTimeInput(initDate),
     notes: existing ? existing.notes : '',
     skinScore: existing ? existing.skin_score : null,
@@ -139,6 +111,7 @@ export async function renderLogView(container, { user, param, navigate }) {
     moisturizerNotes: existing ? existing.moisturizer_notes : '',
     sleepHours: existing && existing.sleep_hours !== null ? String(existing.sleep_hours) : '',
     sleepQuality: existing ? existing.sleep_quality : null,
+    wokeUpItching: existing && existing.woke_up_itching !== null && existing.woke_up_itching !== undefined ? Boolean(existing.woke_up_itching) : null,
     restingHR: existing && existing.resting_hr !== null && existing.resting_hr !== undefined ? String(existing.resting_hr) : '',
     hrvMs: existing && existing.hrv_ms !== null && existing.hrv_ms !== undefined ? String(existing.hrv_ms) : '',
     cyclePhase: existing ? (existing.cycle_phase || '') : '',
@@ -150,6 +123,122 @@ export async function renderLogView(container, { user, param, navigate }) {
     source: existing ? (existing.source || 'manual') : 'manual',
     existingPhotos: existing ? [...existing.photos] : [],
     pendingFiles: [] // { file, previewUrl }
+  };
+
+  // Transparent on-screen Weather, Humidity, AQI & Pollen banner/strip
+  const renderWeatherSlot = () => {
+    clear(weatherSlot);
+
+    if (isEditing && existing) {
+      const parts = formatWeatherParts(existing.weather_temp_c, existing.weather_humidity, existing.weather_summary, existing.weather_aqi, existing.weather_pollen_level);
+      if (parts.length > 0) {
+        weatherSlot.appendChild(el('div', { class: 'weather-strip' },
+          el('span', { class: 'weather-strip-text' }, `Logged conditions: ${parts.join(' · ')}`)
+        ));
+      }
+      return;
+    }
+
+    if (user && user.weather_city) {
+      if (!isCurrentLocalDate(state.localDate)) {
+        weatherSlot.appendChild(el('div', { class: 'weather-strip muted' },
+          el('span', { class: 'weather-strip-text' }, `Backfill date (${state.localDate}) — live weather from ${user.weather_city} won’t be attached.`),
+          el('button', { type: 'button', class: 'btn btn-ghost btn-sm', style: { padding: '2px 8px', minHeight: '26px', fontSize: '12px' }, onclick: () => { cleanupUnload(); navigate('#settings'); } }, 'Settings')
+        ));
+        return;
+      }
+      const snap = weatherPreview && weatherPreview.snapshot;
+      if (snap) {
+        const parts = formatWeatherParts(snap.temp_c, snap.humidity, snap.summary, snap.aqi, snap.pollen_level);
+        weatherSlot.appendChild(el('div', { class: 'weather-strip' },
+          el('div', { class: 'weather-strip-text' },
+            el('strong', {}, 'Auto-added to this log · '),
+            `${user.weather_city} · ${parts.join(' · ')}`
+          ),
+          el('button', {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm',
+            style: { padding: '2px 8px', minHeight: '26px', fontSize: '12px', flexShrink: '0' },
+            onclick: () => { cleanupUnload(); navigate('#settings'); }
+          }, 'Change')
+        ));
+      } else {
+        weatherSlot.appendChild(el('div', { class: 'weather-strip muted' },
+          el('span', { class: 'weather-strip-text' }, `Weather auto-tagging on for ${user.weather_city} (live preview unavailable right now).`),
+          el('button', {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm',
+            style: { padding: '2px 8px', minHeight: '26px', fontSize: '12px', flexShrink: '0' },
+            onclick: () => { cleanupUnload(); navigate('#settings'); }
+          }, 'Change')
+        ));
+      }
+      return;
+    }
+
+    if (user && !localStorage.getItem('dermlog-weather-prompt-dismissed')) {
+      const promptBtn = navigator.geolocation ? el('button', {
+        type: 'button', class: 'btn btn-primary btn-sm',
+        onclick: () => {
+          promptBtn.disabled = true;
+          promptBtn.textContent = 'Locating…';
+          navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+              try {
+                const { latitude, longitude } = pos.coords;
+                const loc = await api.get(`/api/weather/reverse?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`);
+                const saved = await api.put('/api/me/preferences', {
+                  weather_city: loc.label,
+                  weather_lat: loc.latitude,
+                  weather_lon: loc.longitude
+                });
+                Object.assign(user, saved.user);
+                weatherPreview = await api.get('/api/weather/current').catch(() => ({ configured: true, city: user.weather_city, snapshot: null, unavailable: true }));
+                renderWeatherSlot();
+                toast(`Weather & air quality enabled for ${loc.label}`, 'success');
+              } catch (err) {
+                promptBtn.disabled = false;
+                promptBtn.textContent = 'Use My Location';
+                toast(err.message || 'Could not save location', 'error');
+              }
+            },
+            (geoErr) => {
+              promptBtn.disabled = false;
+              promptBtn.textContent = 'Use My Location';
+              if (geoErr && geoErr.code === 1) {
+                toast('Location permission denied — you can pick a city in Settings anytime.', 'error');
+              } else {
+                toast('Location unavailable — you can pick a city in Settings anytime.', 'error');
+              }
+            },
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 }
+          );
+        }
+      }, 'Use My Location') : null;
+
+      weatherSlot.appendChild(el('div', { class: 'alert alert-info row-between', style: { flexWrap: 'wrap', gap: '10px' } },
+        el('div', { style: { flex: '1', minWidth: '210px' } },
+          el('div', { style: { fontWeight: '600', fontSize: '13.5px' } }, 'Auto-add local weather, humidity & air quality?'),
+          el('div', { style: { fontSize: '12px', opacity: '0.88', marginTop: '2px' } },
+            'Dry air, temperature swings, AQI, and pollen are common eczema triggers. We use your approximate city (~1 km) only to attach local conditions to each log — never exact GPS.'
+          )
+        ),
+        el('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
+          promptBtn,
+          el('button', {
+            type: 'button', class: 'btn btn-sm',
+            onclick: () => { cleanupUnload(); navigate('#settings'); }
+          }, 'Pick City'),
+          el('button', {
+            type: 'button', class: 'btn btn-ghost btn-sm',
+            onclick: () => {
+              localStorage.setItem('dermlog-weather-prompt-dismissed', '1');
+              renderWeatherSlot();
+            }
+          }, 'Not now')
+        )
+      ));
+    }
   };
 
   // --- Draft auto-save (new entries only, scoped per user) ---
@@ -173,6 +262,7 @@ export async function renderLogView(container, { user, param, navigate }) {
       (d.moisturizerNotes && String(d.moisturizerNotes).trim()) ||
       (d.sleepHours !== '' && d.sleepHours !== null && d.sleepHours !== undefined) ||
       (d.sleepQuality !== null && d.sleepQuality !== undefined) ||
+      (d.wokeUpItching !== null && d.wokeUpItching !== undefined) ||
       (d.restingHR !== '' && d.restingHR !== null && d.restingHR !== undefined) ||
       (d.hrvMs !== '' && d.hrvMs !== null && d.hrvMs !== undefined) ||
       (d.cyclePhase && String(d.cyclePhase).trim()) ||
@@ -196,6 +286,7 @@ export async function renderLogView(container, { user, param, navigate }) {
     moisturizerNotes: state.moisturizerNotes,
     sleepHours: state.sleepHours,
     sleepQuality: state.sleepQuality,
+    wokeUpItching: state.wokeUpItching,
     restingHR: state.restingHR,
     hrvMs: state.hrvMs,
     cyclePhase: state.cyclePhase,
@@ -291,8 +382,17 @@ export async function renderLogView(container, { user, param, navigate }) {
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('hashchange', cleanupUnload);
 
+  renderWeatherSlot();
+
+  // "Backfilling log" pill when opened from calendar empty day
+  if (!isEditing && backfillDate) {
+    container.appendChild(el('div', { class: 'today-pill' },
+      el('span', {}, `Backfilling log for ${backfillDate}`)
+    ));
+  }
+
   // "Logged today" status pill
-  if (!isEditing && latestEntry && latestEntry.local_date === toLocalDateInput(new Date())) {
+  if (!isEditing && !backfillDate && latestEntry && latestEntry.local_date === toLocalDateInput(new Date())) {
     container.appendChild(el('div', { class: 'today-pill' },
       el('span', {}, `Logged today at ${formatTime(latestEntry.logged_at)}`),
       el('button', {
@@ -333,6 +433,7 @@ export async function renderLogView(container, { user, param, navigate }) {
             state.moisturizerNotes = savedDraft.moisturizerNotes || '';
             state.sleepHours = savedDraft.sleepHours !== undefined && savedDraft.sleepHours !== null ? String(savedDraft.sleepHours) : '';
             state.sleepQuality = savedDraft.sleepQuality !== undefined ? savedDraft.sleepQuality : null;
+            state.wokeUpItching = savedDraft.wokeUpItching !== undefined ? savedDraft.wokeUpItching : null;
             state.restingHR = savedDraft.restingHR !== undefined && savedDraft.restingHR !== null ? String(savedDraft.restingHR) : '';
             state.hrvMs = savedDraft.hrvMs !== undefined && savedDraft.hrvMs !== null ? String(savedDraft.hrvMs) : '';
             state.cyclePhase = savedDraft.cyclePhase || '';
@@ -423,7 +524,10 @@ export async function renderLogView(container, { user, param, navigate }) {
   // --- Free text & timestamp card ---
   const dateInput = el('input', {
     type: 'date', class: 'input', value: state.localDate,
-    onchange: () => { state.localDate = dateInput.value; }
+    onchange: () => {
+      state.localDate = dateInput.value;
+      renderWeatherSlot();
+    }
   });
   const timeInput = el('input', {
     type: 'time', class: 'input', value: state.localTime,
@@ -454,7 +558,7 @@ export async function renderLogView(container, { user, param, navigate }) {
   dateInput.addEventListener('change', updateDateTimeSummary);
   timeInput.addEventListener('change', updateDateTimeSummary);
 
-  const dateTimeDetails = el('details', { class: 'card-details', open: isEditing },
+  const dateTimeDetails = el('details', { class: 'card-details', open: isEditing || Boolean(backfillDate) },
     dateTimeSummary,
     el('div', { class: 'details-body' },
       el('div', { class: 'grid-2' },
@@ -833,6 +937,25 @@ export async function renderLogView(container, { user, param, navigate }) {
   };
   renderSleepDots();
 
+  const wokeUpWrap = el('div', { class: 'chip-list' });
+  const renderWokeUp = () => {
+    clear(wokeUpWrap);
+    [
+      [true, 'Yes — woke me up'],
+      [false, 'No']
+    ].forEach(([val, lbl]) => {
+      wokeUpWrap.appendChild(el('button', {
+        type: 'button',
+        class: `chip ${state.wokeUpItching === val ? 'active' : ''}`,
+        onclick: () => {
+          state.wokeUpItching = state.wokeUpItching === val ? null : val;
+          renderWokeUp();
+        }
+      }, lbl));
+    });
+  };
+  renderWokeUp();
+
   const cycleWrap = el('div', { class: 'chip-list' });
   const renderCycleChips = () => {
     clear(cycleWrap);
@@ -948,6 +1071,10 @@ export async function renderLogView(container, { user, param, navigate }) {
       el('div', { class: 'field' }, el('label', {}, 'Sleep quality (1–5)'), sleepDots)
     ),
     el('div', { class: 'field' },
+      el('label', {}, 'Nighttime itch (optional)'),
+      wokeUpWrap
+    ),
+    el('div', { class: 'field' },
       el('label', {}, 'Menstrual cycle phase (optional)'),
       cycleWrap
     ),
@@ -958,10 +1085,21 @@ export async function renderLogView(container, { user, param, navigate }) {
   );
 
   // --- Medications & Substances collapsible card ---
+  const streakBadges = (summaryMeds || [])
+    .filter((m) => (m.current_streak && m.current_streak >= 2) || (m.days_since_last !== undefined && m.days_since_last !== null))
+    .slice(0, 3)
+    .map((m) => {
+      const isLong = m.current_streak && m.current_streak >= 7;
+      const text = m.current_streak && m.current_streak >= 2
+        ? `${m.name} · ${m.current_streak}d streak`
+        : `${m.name} · ${m.days_since_last === 0 ? 'today' : `${m.days_since_last}d ago`}`;
+      return el('span', { class: `chip-badge ${isLong ? 'warn' : ''}`, style: { fontSize: '11.5px' } }, text);
+    });
   const hasTags = state.medications.size > 0 || state.substances.size > 0;
   const tagsDetails = el('details', { class: 'card-details', open: isEditing && hasTags },
     tagsSummary,
     el('div', { class: 'details-body stack' },
+      streakBadges.length > 0 ? el('div', { class: 'chip-list' }, ...streakBadges) : null,
       buildChipPicker('Medications / creams', state.medications, suggestions.medications, 'e.g. Hydrocortisone, Zyrtec…', true, 'medication'),
       el('hr', { class: 'divider' }),
       buildChipPicker('Substances / exposures', state.substances, suggestions.substances, 'e.g. Alcohol, Coffee, Dairy…', true, 'substance')
@@ -1274,6 +1412,7 @@ export async function renderLogView(container, { user, param, navigate }) {
         moisturizer_notes: state.moisturizerNotes,
         sleep_hours: state.sleepHours !== '' ? Number(state.sleepHours) : null,
         sleep_quality: state.sleepQuality,
+        woke_up_itching: state.wokeUpItching,
         resting_hr: state.restingHR !== '' ? Math.round(Number(state.restingHR)) : null,
         hrv_ms: state.hrvMs !== '' ? Number(state.hrvMs) : null,
         cycle_phase: state.cyclePhase,
@@ -1334,7 +1473,9 @@ export async function renderLogView(container, { user, param, navigate }) {
     renderMoods();
     sleepInput.value = state.sleepHours;
     renderSleepDots();
+    renderWokeUp();
     renderCycleChips();
+    renderWeatherSlot();
     rhrInput.value = state.restingHR;
     hrvInput.value = state.hrvMs;
     chipRefreshers.forEach((fn) => fn());
