@@ -714,6 +714,12 @@ func (s *Store) UnhideSuggestion(ctx context.Context, userID, kind, value string
 	return err
 }
 
+// ClearHiddenSuggestions removes all hidden suggestion overrides for userID.
+func (s *Store) ClearHiddenSuggestions(ctx context.Context, userID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM hidden_suggestions WHERE user_id = ?`, userID)
+	return err
+}
+
 func filterHidden(items []string, hidden map[string]bool) []string {
 	if len(hidden) == 0 {
 		return items

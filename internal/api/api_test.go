@@ -227,7 +227,7 @@ func TestAPIEndToEnd(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// Save weather location preference
+	// Save weather location preference, then update theme independently without clearing city
 	lat, lon := 43.7, -79.42
 	resp = doJSON(t, client, http.MethodPut, srv.URL+"/api/me/preferences", map[string]any{
 		"weather_city": "Toronto, Ontario, Canada",
@@ -238,6 +238,21 @@ func TestAPIEndToEnd(t *testing.T) {
 		t.Fatalf("update preferences failed: %d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
+
+	resp = doJSON(t, client, http.MethodPut, srv.URL+"/api/me/preferences", map[string]any{
+		"theme": "dark",
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update theme failed: %d", resp.StatusCode)
+	}
+	var prefOut struct {
+		User store.User `json:"user"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&prefOut)
+	_ = resp.Body.Close()
+	if prefOut.User.Theme != "dark" || prefOut.User.WeatherCity != "Toronto, Ontario, Canada" {
+		t.Fatalf("expected theme=dark and preserved weather_city, got %+v", prefOut.User)
+	}
 
 	// Period summary endpoint
 	resp, err = client.Get(srv.URL + "/api/entries/summary?days=14")
@@ -405,6 +420,31 @@ func TestAPIEndToEnd(t *testing.T) {
 		t.Fatalf("expected 400 on invalid suggestion kind, got %d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
+
+	resp = doJSON(t, client, http.MethodDelete, srv.URL+"/api/entries/suggestions/hide", map[string]any{
+		"all": true,
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("clear hidden suggestions failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	resp, err = client.Get(srv.URL + "/api/entries/suggestions")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get suggestions after clear failed: resp=%v err=%v", resp, err)
+	}
+	var sugRestored store.Suggestions
+	_ = json.NewDecoder(resp.Body).Decode(&sugRestored)
+	_ = resp.Body.Close()
+	foundScalp := false
+	for _, a := range sugRestored.BodyAreas {
+		if strings.EqualFold(a, "Scalp") {
+			foundScalp = true
+		}
+	}
+	if !foundScalp {
+		t.Fatalf("expected Scalp restored after clearing hidden suggestions, got %+v", sugRestored.BodyAreas)
+	}
 
 	// Static PWA files served
 	for _, path := range []string{"/", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png", "/js/views/report.js"} {

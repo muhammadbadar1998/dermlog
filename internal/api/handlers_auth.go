@@ -123,18 +123,34 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
 	var body struct {
-		WeatherCity string   `json:"weather_city"`
+		WeatherCity *string  `json:"weather_city"`
 		WeatherLat  *float64 `json:"weather_lat"`
 		WeatherLon  *float64 `json:"weather_lon"`
+		Theme       *string  `json:"theme"`
 	}
 	if err := decodeJSON(w, r, 64<<10, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
-	updated, err := s.store.UpdateUserWeatherLocation(r.Context(), u.ID, body.WeatherCity, body.WeatherLat, body.WeatherLon)
-	if err != nil {
-		handleStoreErr(w, err, "update user preferences")
-		return
+	updated := u
+	var err error
+	if body.WeatherCity != nil || body.WeatherLat != nil || body.WeatherLon != nil {
+		city := ""
+		if body.WeatherCity != nil {
+			city = *body.WeatherCity
+		}
+		updated, err = s.store.UpdateUserWeatherLocation(r.Context(), u.ID, city, body.WeatherLat, body.WeatherLon)
+		if err != nil {
+			handleStoreErr(w, err, "update user weather preferences")
+			return
+		}
+	}
+	if body.Theme != nil {
+		updated, err = s.store.UpdateUserTheme(r.Context(), u.ID, *body.Theme)
+		if err != nil {
+			handleStoreErr(w, err, "update user theme")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"user": updated})
 }

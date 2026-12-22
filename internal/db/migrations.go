@@ -222,6 +222,13 @@ CREATE TABLE IF NOT EXISTS hidden_suggestions (
 CREATE INDEX IF NOT EXISTS idx_hidden_suggestions_user ON hidden_suggestions(user_id, kind);
 `,
 	},
+	{
+		version: 7,
+		name:    "add_user_theme",
+		sql: `
+ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'light';
+`,
+	},
 }
 
 func migrate(sqlDB *sql.DB) error {

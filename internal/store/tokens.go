@@ -340,7 +340,7 @@ func (s *Store) GetUserByAPIToken(ctx context.Context, rawToken string) (*User, 
 	var clientID, lastUsed, expiresAt sql.NullString
 
 	err := s.db.QueryRowContext(ctx, `
-		SELECT u.id, u.google_sub, u.email, u.name, u.avatar_url, u.role, u.active, u.weather_city, u.weather_lat, u.weather_lon, u.created_at, u.last_login_at,
+		SELECT u.id, u.google_sub, u.email, u.name, u.avatar_url, u.role, u.active, u.weather_city, u.weather_lat, u.weather_lon, u.theme, u.created_at, u.last_login_at,
 		       t.id, t.user_id, t.name, t.client_id, t.scope, t.token_type, t.created_at, t.last_used_at, t.expires_at
 		FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
@@ -350,7 +350,7 @@ func (s *Store) GetUserByAPIToken(ctx context.Context, rawToken string) (*User, 
 		  AND u.active = 1`,
 		tokHash, now,
 	).Scan(
-		&u.ID, &googleSub, &u.Email, &u.Name, &u.AvatarURL, &u.Role, &activeInt, &u.WeatherCity, &wLat, &wLon, &u.CreatedAt, &u.LastLoginAt,
+		&u.ID, &googleSub, &u.Email, &u.Name, &u.AvatarURL, &u.Role, &activeInt, &u.WeatherCity, &wLat, &wLon, &u.Theme, &u.CreatedAt, &u.LastLoginAt,
 		&tok.ID, &tok.UserID, &tok.Name, &clientID, &tok.Scope, &tok.TokenType, &tok.CreatedAt, &lastUsed, &expiresAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

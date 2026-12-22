@@ -305,6 +305,14 @@ func TestEntriesSwitchesScanBulkTagAndExport(t *testing.T) {
 	if got := strings.Join(sug3.MoisturizerNotes, "|"); got != "CeraVe|Vaseline|Aquaphor" {
 		t.Fatalf("expected Vaseline restored, got %q", got)
 	}
+
+	if err := st.ClearHiddenSuggestions(ctx, user.ID); err != nil {
+		t.Fatalf("clear hidden suggestions: %v", err)
+	}
+	sug4, err := st.GetSuggestions(ctx, user.ID)
+	if err != nil || len(sug4.HiddenTriggers) != 0 {
+		t.Fatalf("expected no hidden triggers after clear, got %+v err=%v", sug4, err)
+	}
 	if sum.AvgMoisturizerPerDay == nil || *sum.AvgMoisturizerPerDay != 3 {
 		t.Fatalf("expected 3 avg moisturizer/day, got %v", sum.AvgMoisturizerPerDay)
 	}

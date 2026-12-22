@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import {
   el, clear, toast, openModal, openLightbox,
-  toLocalDateInput, toLocalTimeInput, combineLocalDateTime
+  toLocalDateInput, toLocalTimeInput, combineLocalDateTime, formatTime
 } from '../dom.js';
 
 const MOODS = ['Calm', 'Good', 'Okay', 'Tired', 'Stressed', 'Frustrated'];
@@ -152,6 +152,219 @@ export async function renderLogView(container, { user, param, navigate }) {
     pendingFiles: [] // { file, previewUrl }
   };
 
+  // --- Draft auto-save (new entries only, scoped per user) ---
+  const draftKey = `dermlog-draft:${(user && user.id) || 'anon'}`;
+  let pendingDraftChoice = false;
+  let draftBanner = null;
+  let draftTimer = null;
+  let isDirty = false;
+  const chipRefreshers = [];
+  const symptomRefreshers = [];
+
+  const hasDraftContent = (d) => {
+    if (!d) return false;
+    return Boolean(
+      (d.notes && String(d.notes).trim()) ||
+      (d.skinScore !== null && d.skinScore !== undefined) ||
+      (d.itchScore !== null && d.itchScore !== undefined) ||
+      (d.rednessScore !== null && d.rednessScore !== undefined) ||
+      (d.drynessScore !== null && d.drynessScore !== undefined) ||
+      (Number(d.moisturizerCount) > 0) ||
+      (d.moisturizerNotes && String(d.moisturizerNotes).trim()) ||
+      (d.sleepHours !== '' && d.sleepHours !== null && d.sleepHours !== undefined) ||
+      (d.sleepQuality !== null && d.sleepQuality !== undefined) ||
+      (d.restingHR !== '' && d.restingHR !== null && d.restingHR !== undefined) ||
+      (d.hrvMs !== '' && d.hrvMs !== null && d.hrvMs !== undefined) ||
+      (d.cyclePhase && String(d.cyclePhase).trim()) ||
+      (d.mood && String(d.mood).trim()) ||
+      (Array.isArray(d.bodyAreas) && d.bodyAreas.length > 0) ||
+      (Array.isArray(d.medications) && d.medications.length > 0) ||
+      (Array.isArray(d.substances) && d.substances.length > 0) ||
+      (d.switches && Object.keys(d.switches).length > 0)
+    );
+  };
+
+  const serializeDraft = () => ({
+    localDate: state.localDate,
+    localTime: state.localTime,
+    notes: state.notes,
+    skinScore: state.skinScore,
+    itchScore: state.itchScore,
+    rednessScore: state.rednessScore,
+    drynessScore: state.drynessScore,
+    moisturizerCount: state.moisturizerCount,
+    moisturizerNotes: state.moisturizerNotes,
+    sleepHours: state.sleepHours,
+    sleepQuality: state.sleepQuality,
+    restingHR: state.restingHR,
+    hrvMs: state.hrvMs,
+    cyclePhase: state.cyclePhase,
+    mood: state.mood,
+    bodyAreas: [...state.bodyAreas],
+    medications: [...state.medications],
+    substances: [...state.substances],
+    switches: { ...state.switches },
+    savedAt: new Date().toISOString()
+  });
+
+  const loadSavedDraft = () => {
+    if (isEditing) return null;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return hasDraftContent(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const clearDraft = () => {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    isDirty = false;
+    pendingDraftChoice = false;
+    if (draftBanner) {
+      draftBanner.remove();
+      draftBanner = null;
+    }
+    if (!isEditing) {
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
+  const scheduleDraftSave = () => {
+    if (isEditing) {
+      isDirty = true;
+      return;
+    }
+    if (pendingDraftChoice) {
+      pendingDraftChoice = false;
+      if (draftBanner) {
+        draftBanner.remove();
+        draftBanner = null;
+      }
+    }
+    isDirty = true;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      draftTimer = null;
+      const snap = serializeDraft();
+      if (!hasDraftContent(snap)) {
+        isDirty = false;
+        try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+        return;
+      }
+      try { localStorage.setItem(draftKey, JSON.stringify(snap)); } catch { /* ignore */ }
+    }, 350);
+  };
+
+  const buildDraftPreview = (d) => {
+    const parts = [];
+    if (d.skinScore !== null && d.skinScore !== undefined) parts.push(`Skin ${d.skinScore}/10`);
+    if (Array.isArray(d.bodyAreas) && d.bodyAreas.length > 0) parts.push(d.bodyAreas.slice(0, 2).join(', '));
+    if (d.notes && String(d.notes).trim()) {
+      const s = String(d.notes).trim();
+      parts.push(`"${s.length > 42 ? s.slice(0, 42) + '…' : s}"`);
+    } else if (Number(d.moisturizerCount) > 0) {
+      parts.push(`Moisturized ${d.moisturizerCount}×`);
+    }
+    return parts.join(' · ') || 'Saved entries ready to continue.';
+  };
+
+  const onBeforeUnload = (e) => {
+    if (isDirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  };
+  const cleanupUnload = () => {
+    window.removeEventListener('beforeunload', onBeforeUnload);
+    window.removeEventListener('hashchange', cleanupUnload);
+  };
+  window.addEventListener('beforeunload', onBeforeUnload);
+  window.addEventListener('hashchange', cleanupUnload);
+
+  // "Logged today" status pill
+  if (!isEditing && latestEntry && latestEntry.local_date === toLocalDateInput(new Date())) {
+    container.appendChild(el('div', { class: 'today-pill' },
+      el('span', {}, `Logged today at ${formatTime(latestEntry.logged_at)}`),
+      el('button', {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        style: { padding: '2px 8px', minHeight: '26px', fontSize: '12px' },
+        onclick: () => {
+          cleanupUnload();
+          navigate(`#log/${encodeURIComponent(latestEntry.id)}`);
+        }
+      }, 'Edit')
+    ));
+  }
+
+  // Unfinished draft recovery banner (Continue or Erase)
+  const savedDraft = loadSavedDraft();
+  if (savedDraft) {
+    pendingDraftChoice = true;
+    const savedAtText = savedDraft.savedAt ? ` from ${formatTime(savedDraft.savedAt)}` : '';
+    draftBanner = el('div', { class: 'card draft-card stack', style: { gap: '10px' } },
+      el('div', {},
+        el('div', { style: { fontWeight: '700', fontSize: '14.5px' } }, `Unfinished draft${savedAtText}`),
+        el('div', { class: 'card-muted', style: { fontSize: '13px', marginTop: '2px' } }, buildDraftPreview(savedDraft))
+      ),
+      el('div', { class: 'row', style: { gap: '8px' } },
+        el('button', {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          onclick: () => {
+            state.localDate = savedDraft.localDate || state.localDate;
+            state.localTime = savedDraft.localTime || state.localTime;
+            state.notes = savedDraft.notes || '';
+            state.skinScore = savedDraft.skinScore !== undefined ? savedDraft.skinScore : null;
+            state.itchScore = savedDraft.itchScore !== undefined ? savedDraft.itchScore : null;
+            state.rednessScore = savedDraft.rednessScore !== undefined ? savedDraft.rednessScore : null;
+            state.drynessScore = savedDraft.drynessScore !== undefined ? savedDraft.drynessScore : null;
+            state.moisturizerCount = Number(savedDraft.moisturizerCount) || 0;
+            state.moisturizerNotes = savedDraft.moisturizerNotes || '';
+            state.sleepHours = savedDraft.sleepHours !== undefined && savedDraft.sleepHours !== null ? String(savedDraft.sleepHours) : '';
+            state.sleepQuality = savedDraft.sleepQuality !== undefined ? savedDraft.sleepQuality : null;
+            state.restingHR = savedDraft.restingHR !== undefined && savedDraft.restingHR !== null ? String(savedDraft.restingHR) : '';
+            state.hrvMs = savedDraft.hrvMs !== undefined && savedDraft.hrvMs !== null ? String(savedDraft.hrvMs) : '';
+            state.cyclePhase = savedDraft.cyclePhase || '';
+            state.mood = savedDraft.mood || '';
+            state.bodyAreas = new Set(Array.isArray(savedDraft.bodyAreas) ? savedDraft.bodyAreas : []);
+            state.medications = new Set(Array.isArray(savedDraft.medications) ? savedDraft.medications : []);
+            state.substances = new Set(Array.isArray(savedDraft.substances) ? savedDraft.substances : []);
+            state.switches = { ...(savedDraft.switches || {}) };
+
+            refreshFormFromState();
+            if (draftBanner) {
+              draftBanner.remove();
+              draftBanner = null;
+            }
+            pendingDraftChoice = false;
+            isDirty = true;
+            toast('Draft restored', 'success');
+          }
+        }, 'Continue Draft'),
+        el('button', {
+          type: 'button',
+          class: 'btn btn-danger btn-sm',
+          onclick: () => {
+            clearDraft();
+            toast('Draft erased');
+          }
+        }, 'Erase')
+      )
+    );
+    container.appendChild(draftBanner);
+  }
+
   // Quick 1-tap baseline shortcuts when creating a new entry
   if (!isEditing) {
     const quickBar = el('div', { class: 'card row-between quick-fill-bar', style: { padding: '12px 14px' } },
@@ -176,6 +389,8 @@ export async function renderLogView(container, { user, param, navigate }) {
                 source: 'manual'
               });
               toast('Logged calm day!', 'success');
+              clearDraft();
+              cleanupUnload();
               navigate('#history');
             } catch (err) {
               toast(err.message, 'error');
@@ -193,8 +408,10 @@ export async function renderLogView(container, { user, param, navigate }) {
             moistCountInput.value = state.moisturizerCount > 0 ? String(state.moisturizerCount) : '';
             moistNoteInput.value = state.moisturizerNotes;
             renderMoistChips();
+            chipRefreshers.forEach((fn) => fn());
             renderSwitches();
             updateTagsSummary();
+            scheduleDraftSave();
             toast('Copied routine from last log — review and save');
           }
         }, 'Copy Last Routine') : null
@@ -338,7 +555,29 @@ export async function renderLogView(container, { user, param, navigate }) {
               }
               renderChips();
               if (countsTowardTags) updateTagsSummary();
-              toast(`Removed "${opt}" from suggestions`);
+              toast(`Removed "${opt}" from suggestions`, 'info', {
+                actionLabel: 'Undo',
+                onAction: async () => {
+                  try {
+                    await api.delJSON('/api/entries/suggestions/hide', { kind, value: opt });
+                    if (!allOpts.some((x) => x.toLowerCase() === opt.toLowerCase())) {
+                      allOpts.push(opt);
+                    }
+                    if (kind === 'substance') {
+                      if (!suggestions.substances) suggestions.substances = [];
+                      if (!suggestions.substances.some((s) => s.toLowerCase() === opt.toLowerCase())) {
+                        suggestions.substances.push(opt);
+                      }
+                      if (onSubstancesChanged) onSubstancesChanged();
+                    }
+                    renderChips();
+                    if (countsTowardTags) updateTagsSummary();
+                    toast(`Restored "${opt}"`, 'success');
+                  } catch (undoErr) {
+                    toast(undoErr.message, 'error');
+                  }
+                }
+              });
             } catch (err) {
               toast(err.message, 'error');
             }
@@ -347,6 +586,14 @@ export async function renderLogView(container, { user, param, navigate }) {
       });
     };
     renderChips();
+    chipRefreshers.push(() => {
+      for (const item of set) {
+        if (!allOpts.some((x) => x.toLowerCase() === item.toLowerCase())) {
+          allOpts.push(item);
+        }
+      }
+      renderChips();
+    });
 
     const addInput = el('input', { type: 'text', class: 'input', placeholder, style: { flex: '1', minWidth: '140px' } });
     const addCustom = () => {
@@ -436,6 +683,7 @@ export async function renderLogView(container, { user, param, navigate }) {
       }
     };
     render();
+    symptomRefreshers.push(render);
     return el('div', { class: 'stack', style: { gap: '6px' } },
       el('div', { class: 'row-between' },
         el('span', { class: 'label', style: { margin: '0' } }, label),
@@ -528,7 +776,22 @@ export async function renderLogView(container, { user, param, navigate }) {
             state.moisturizerNotes = list.join(', ');
             moistNoteInput.value = state.moisturizerNotes;
             renderMoistChips();
-            toast(`Removed "${name}" from suggestions`);
+            toast(`Removed "${name}" from suggestions`, 'info', {
+              actionLabel: 'Undo',
+              onAction: async () => {
+                try {
+                  await api.delJSON('/api/entries/suggestions/hide', { kind: 'moisturizer', value: name });
+                  if (!suggestions.moisturizer_notes) suggestions.moisturizer_notes = [];
+                  if (!suggestions.moisturizer_notes.some((s) => s.toLowerCase() === key)) {
+                    suggestions.moisturizer_notes.unshift(name);
+                  }
+                  renderMoistChips();
+                  toast(`Restored "${name}"`, 'success');
+                } catch (undoErr) {
+                  toast(undoErr.message, 'error');
+                }
+              }
+            });
           } catch (err) {
             toast(err.message, 'error');
           }
@@ -637,6 +900,7 @@ export async function renderLogView(container, { user, param, navigate }) {
           filled.push(`cycle ${data.cycle_phase}`);
         }
         if (filled.length > 0) {
+          scheduleDraftSave();
           toast(`Synced from Fitbit: ${filled.join(', ')}`, 'success');
         } else {
           toast('No Fitbit data found yet for this date — fill manually anytime');
@@ -800,7 +1064,19 @@ export async function renderLogView(container, { user, param, navigate }) {
             await api.post('/api/entries/suggestions/hide', { kind: 'trigger', value: name });
             hiddenTriggers.add(key);
             renderTriggerSuggestions();
-            toast(`Hid "${name}" from trigger suggestions`);
+            toast(`Hid "${name}" from trigger suggestions`, 'info', {
+              actionLabel: 'Undo',
+              onAction: async () => {
+                try {
+                  await api.delJSON('/api/entries/suggestions/hide', { kind: 'trigger', value: name });
+                  hiddenTriggers.delete(key);
+                  renderTriggerSuggestions();
+                  toast(`Restored "${name}"`, 'success');
+                } catch (undoErr) {
+                  toast(undoErr.message, 'error');
+                }
+              }
+            });
           } catch (err) {
             toast(err.message, 'error');
           }
@@ -1021,6 +1297,8 @@ export async function renderLogView(container, { user, param, navigate }) {
         state.pendingFiles = [];
 
         toast(isEditing ? 'Entry updated' : 'Entry saved!', 'success');
+        clearDraft();
+        cleanupUnload();
         navigate('#history');
       } catch (err) {
         toast(err.message, 'error');
@@ -1035,5 +1313,51 @@ export async function renderLogView(container, { user, param, navigate }) {
     saveBtn
   );
 
+  const refreshFormFromState = () => {
+    dateInput.value = state.localDate;
+    timeInput.value = state.localTime;
+    updateDateTimeSummary();
+    notesArea.value = state.notes;
+    if (state.notes) {
+      notesArea.style.height = 'auto';
+      notesArea.style.height = `${Math.min(notesArea.scrollHeight, 320)}px`;
+    }
+    renderSkinScore();
+    symptomRefreshers.forEach((fn) => fn());
+    updateDetailScoresSummary();
+    if (state.itchScore !== null || state.rednessScore !== null || state.drynessScore !== null) {
+      detailScoresDetails.open = true;
+    }
+    moistCountInput.value = state.moisturizerCount > 0 ? String(state.moisturizerCount) : '';
+    moistNoteInput.value = state.moisturizerNotes;
+    renderMoistChips();
+    renderMoods();
+    sleepInput.value = state.sleepHours;
+    renderSleepDots();
+    renderCycleChips();
+    rhrInput.value = state.restingHR;
+    hrvInput.value = state.hrvMs;
+    chipRefreshers.forEach((fn) => fn());
+    updateTagsSummary();
+    if (state.medications.size > 0 || state.substances.size > 0) {
+      tagsDetails.open = true;
+    }
+    renderSwitches();
+    renderTriggerSuggestions();
+  };
+
   container.append(severityCard, notesCard, routineCard, healthMetricsCard, switchesCard, detailScoresDetails, tagsDetails, photosDetails, dateTimeDetails, saveBar);
+
+  // Auto-save drafts whenever the user interacts with any form control.
+  const formCards = [severityCard, notesCard, routineCard, healthMetricsCard, switchesCard, detailScoresDetails, tagsDetails, dateTimeDetails];
+  formCards.forEach((card) => {
+    card.addEventListener('input', scheduleDraftSave);
+    card.addEventListener('change', scheduleDraftSave);
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.chip-x')) return;
+      if (e.target.closest('.score-btn, .chip, .dot-btn, .seg button')) {
+        setTimeout(scheduleDraftSave, 0);
+      }
+    });
+  });
 }

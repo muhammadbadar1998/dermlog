@@ -89,11 +89,20 @@ func (s *Server) handleHideSuggestion(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUnhideSuggestion(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
 	var body struct {
+		All   bool   `json:"all"`
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
 	}
 	if err := decodeJSON(w, r, 16<<10, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	if body.All {
+		if err := s.store.ClearHiddenSuggestions(r.Context(), u.ID); err != nil {
+			handleStoreErr(w, err, "clear hidden suggestions")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
 	if err := s.store.UnhideSuggestion(r.Context(), u.ID, body.Kind, body.Value); err != nil {

@@ -59,16 +59,53 @@ export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-export function toast(message, type = 'info') {
+export function applyTheme(theme) {
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', normalized);
+  try {
+    localStorage.setItem('dermlog-theme', normalized);
+  } catch {
+    // ignore storage errors
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', normalized === 'dark' ? '#17161a' : '#fbf8f3');
+  }
+  return normalized;
+}
+
+export function toast(message, type = 'info', opts = {}) {
   const container = document.getElementById('toast-container');
   if (!container) return;
-  const item = el('div', { class: `toast ${type}` }, message);
-  container.appendChild(item);
-  setTimeout(() => {
+  const hasAction = Boolean(opts && opts.actionLabel && typeof opts.onAction === 'function');
+  const duration = (opts && opts.duration) || (hasAction ? 5000 : 3000);
+  let dismissed = false;
+  const removeToast = () => {
+    if (dismissed) return;
+    dismissed = true;
     item.style.opacity = '0';
     item.style.transition = 'opacity 0.25s ease';
     setTimeout(() => item.remove(), 260);
-  }, 3000);
+  };
+  const item = el('div', { class: `toast ${type}` },
+    el('span', { style: { flex: '1', minWidth: '0' } }, message),
+    hasAction ? el('button', {
+      type: 'button',
+      class: 'toast-action',
+      onclick: async (e) => {
+        e.stopPropagation();
+        if (dismissed) return;
+        e.currentTarget.disabled = true;
+        try {
+          await opts.onAction();
+        } finally {
+          removeToast();
+        }
+      }
+    }, opts.actionLabel) : null
+  );
+  container.appendChild(item);
+  setTimeout(removeToast, duration);
 }
 
 export function openModal(contentNode, { onClose, maxWidth } = {}) {
@@ -220,5 +257,12 @@ export function scoreBadgeClass(score) {
   if (score === null || score === undefined) return '';
   if (score <= 3) return 'good';
   if (score <= 6) return 'warn';
+  return 'bad';
+}
+
+export function symptomBadgeClass(score) {
+  if (score === null || score === undefined) return '';
+  if (score <= 2) return 'good';
+  if (score <= 5) return 'warn';
   return 'bad';
 }

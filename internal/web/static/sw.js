@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dermlog-shell-v9';
+const CACHE_NAME = 'dermlog-shell-v10';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -13,6 +13,7 @@ const SHELL_ASSETS = [
   '/js/views/history.js',
   '/js/views/report.js',
   '/js/views/situations.js',
+  '/js/views/explore.js',
   '/js/views/settings.js',
   '/icons/icon.svg',
   '/icons/icon-192.png',

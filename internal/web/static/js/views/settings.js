@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { el, clear, toast, confirmDialog } from '../dom.js';
+import { el, clear, toast, confirmDialog, applyTheme } from '../dom.js';
 
 export async function renderSettingsView(container, { user, onLoggedOut }) {
   container.appendChild(el('div', { class: 'page-header' },
@@ -40,20 +40,47 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
   const curTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
   const themeBtn = el('button', {
     type: 'button', class: 'btn btn-sm',
-    onclick: () => {
+    onclick: async () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      localStorage.setItem('dermlog-theme', next);
+      applyTheme(next);
       themeBtn.textContent = next === 'dark' ? 'Switch to Light' : 'Switch to Dark';
+      try {
+        const saved = await api.put('/api/me/preferences', { theme: next });
+        Object.assign(user, saved.user);
+      } catch {
+        // Keep local preference even if offline
+      }
     }
   }, curTheme === 'dark' ? 'Switch to Light' : 'Switch to Dark');
 
-  const appearanceCard = el('div', { class: 'card row-between' },
-    el('div', {},
-      el('div', { style: { fontWeight: '700' } }, 'Appearance'),
-      el('div', { class: 'card-muted' }, 'Choose light or dark theme on this device.')
+  const restoreSugBtn = el('button', {
+    type: 'button', class: 'btn btn-sm',
+    onclick: async () => {
+      try {
+        await api.delJSON('/api/entries/suggestions/hide', { all: true });
+        toast('All hidden suggestions restored', 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+  }, 'Restore');
+
+  const appearanceCard = el('div', { class: 'card stack' },
+    el('div', { class: 'row-between' },
+      el('div', {},
+        el('div', { style: { fontWeight: '700' } }, 'Appearance'),
+        el('div', { class: 'card-muted' }, 'Light mode is the default. Your choice syncs across devices.')
+      ),
+      themeBtn
     ),
-    themeBtn
+    el('hr', { class: 'divider', style: { margin: '4px 0' } }),
+    el('div', { class: 'row-between' },
+      el('div', {},
+        el('div', { style: { fontWeight: '700' } }, 'Hidden Suggestions'),
+        el('div', { class: 'card-muted' }, 'Bring back any chips you dismissed with ×.')
+      ),
+      restoreSugBtn
+    )
   );
 
   // Export card

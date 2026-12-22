@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import {
   el, clear, toast, debounce, confirmDialog, openLightbox,
-  formatFriendlyDate, formatTime, scoreBadgeClass, fmtNum
+  formatFriendlyDate, formatTime, scoreBadgeClass, symptomBadgeClass, fmtNum
 } from '../dom.js';
 
 export async function renderHistoryView(container, { navigate }) {
@@ -218,9 +218,9 @@ export async function renderHistoryView(container, { navigate }) {
     if (e.skin_score !== null && e.skin_score !== undefined) {
       badges.push(el('span', { class: `chip-badge ${scoreBadgeClass(e.skin_score)}` }, `Skin ${e.skin_score}/10`));
     }
-    if (e.itch_score !== null && e.itch_score !== undefined) badges.push(el('span', { class: 'chip-badge' }, `Itch ${e.itch_score}`));
-    if (e.redness_score !== null && e.redness_score !== undefined) badges.push(el('span', { class: 'chip-badge' }, `Red ${e.redness_score}`));
-    if (e.dryness_score !== null && e.dryness_score !== undefined) badges.push(el('span', { class: 'chip-badge' }, `Dry ${e.dryness_score}`));
+    if (e.itch_score !== null && e.itch_score !== undefined) badges.push(el('span', { class: `chip-badge ${symptomBadgeClass(e.itch_score)}` }, `Itch ${e.itch_score}`));
+    if (e.redness_score !== null && e.redness_score !== undefined) badges.push(el('span', { class: `chip-badge ${symptomBadgeClass(e.redness_score)}` }, `Red ${e.redness_score}`));
+    if (e.dryness_score !== null && e.dryness_score !== undefined) badges.push(el('span', { class: `chip-badge ${symptomBadgeClass(e.dryness_score)}` }, `Dry ${e.dryness_score}`));
     if (e.moisturizer_count > 0) badges.push(el('span', { class: 'chip-badge primary' }, `Moist ${e.moisturizer_count}×`));
     if (e.sleep_hours !== null && e.sleep_hours !== undefined) badges.push(el('span', { class: 'chip-badge' }, `Sleep ${e.sleep_hours}h`));
     if (e.cycle_phase) badges.push(el('span', { class: 'chip-badge agent' }, `Cycle: ${e.cycle_phase}`));

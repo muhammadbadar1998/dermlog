@@ -21,6 +21,7 @@ type User struct {
 	WeatherCity string   `json:"weather_city"`
 	WeatherLat  *float64 `json:"weather_lat"`
 	WeatherLon  *float64 `json:"weather_lon"`
+	Theme       string   `json:"theme"`
 	CreatedAt   string   `json:"created_at"`
 	LastLoginAt string `json:"last_login_at"`
 }
@@ -77,7 +78,7 @@ func (s *Store) AuthorizeAndUpsertOAuthUser(
 	var existing *User
 	if googleSub != "" {
 		existing, err = scanUserRow(tx.QueryRowContext(ctx, `
-			SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, created_at, last_login_at
+			SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, theme, created_at, last_login_at
 			FROM users WHERE google_sub = ?`, googleSub))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
@@ -85,7 +86,7 @@ func (s *Store) AuthorizeAndUpsertOAuthUser(
 	}
 	if existing == nil {
 		existing, err = scanUserRow(tx.QueryRowContext(ctx, `
-			SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, created_at, last_login_at
+			SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, theme, created_at, last_login_at
 			FROM users WHERE LOWER(email) = ?`, email))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
@@ -240,6 +241,7 @@ func insertInvitedUser(
 		AvatarURL:   avatarURL,
 		Role:        role,
 		Active:      true,
+		Theme:       "light",
 		CreatedAt:   now,
 		LastLoginAt: now,
 	}
@@ -272,9 +274,12 @@ func scanUserRow(row interface{ Scan(...any) error }) (*User, error) {
 	var wLat, wLon sql.NullFloat64
 	if err := row.Scan(
 		&u.ID, &googleSub, &u.Email, &u.Name, &u.AvatarURL,
-		&u.Role, &activeInt, &u.WeatherCity, &wLat, &wLon, &u.CreatedAt, &u.LastLoginAt,
+		&u.Role, &activeInt, &u.WeatherCity, &wLat, &wLon, &u.Theme, &u.CreatedAt, &u.LastLoginAt,
 	); err != nil {
 		return nil, err
+	}
+	if u.Theme != "dark" {
+		u.Theme = "light"
 	}
 	u.GoogleSub = fromNullString(googleSub)
 	u.Active = activeInt != 0
@@ -309,14 +314,32 @@ func (s *Store) UpdateUserWeatherLocation(ctx context.Context, userID, city stri
 		return nil, ErrNotFound
 	}
 	return scanUserRow(s.db.QueryRowContext(ctx, `
-		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, created_at, last_login_at
+		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, theme, created_at, last_login_at
+		FROM users WHERE id = ?`, userID))
+}
+
+// UpdateUserTheme saves the user's UI theme preference ('light' or 'dark').
+func (s *Store) UpdateUserTheme(ctx context.Context, userID, theme string) (*User, error) {
+	theme = strings.ToLower(strings.TrimSpace(theme))
+	if theme != "light" && theme != "dark" {
+		return nil, fmt.Errorf("%w: theme must be 'light' or 'dark'", ErrInvalidInput)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET theme = ? WHERE id = ?`, theme, userID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return scanUserRow(s.db.QueryRowContext(ctx, `
+		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, theme, created_at, last_login_at
 		FROM users WHERE id = ?`, userID))
 }
 
 // ListUsers returns all users ordered by creation time descending.
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, created_at, last_login_at
+		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, theme, created_at, last_login_at
 		FROM users ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -363,7 +386,7 @@ func (s *Store) SetUserActive(ctx context.Context, userID string, active bool) (
 		}
 	}
 	u, err := scanUserRow(tx.QueryRowContext(ctx, `
-		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, created_at, last_login_at
+		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, theme, created_at, last_login_at
 		FROM users WHERE id = ?`, userID))
 	if err != nil {
 		return nil, err
@@ -387,7 +410,7 @@ func (s *Store) SetUserRole(ctx context.Context, userID, role string) (*User, er
 		return nil, ErrNotFound
 	}
 	return scanUserRow(s.db.QueryRowContext(ctx, `
-		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, created_at, last_login_at
+		SELECT id, google_sub, email, name, avatar_url, role, active, weather_city, weather_lat, weather_lon, theme, created_at, last_login_at
 		FROM users WHERE id = ?`, userID))
 }
 
@@ -561,7 +584,7 @@ func (s *Store) GetUserBySessionToken(ctx context.Context, token string) (*User,
 		return nil, ErrNotFound
 	}
 	u, err := scanUserRow(s.db.QueryRowContext(ctx, `
-		SELECT u.id, u.google_sub, u.email, u.name, u.avatar_url, u.role, u.active, u.weather_city, u.weather_lat, u.weather_lon, u.created_at, u.last_login_at
+		SELECT u.id, u.google_sub, u.email, u.name, u.avatar_url, u.role, u.active, u.weather_city, u.weather_lat, u.weather_lon, u.theme, u.created_at, u.last_login_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`,
