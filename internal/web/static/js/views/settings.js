@@ -60,7 +60,7 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
   const exportCard = el('div', { class: 'card stack' },
     el('h2', { class: 'card-title' }, 'Export Your Data'),
     el('p', { class: 'card-muted', style: { margin: '0' } },
-      'Download all your journal entries, ratings, medications, substances, and custom switch states.'
+      'Download all your journal entries, ratings, medications, substances, and triggers.'
     ),
     el('div', { class: 'row' },
       el('a', { href: api.exportURL('csv'), class: 'btn btn-primary btn-sm', download: '' }, 'Download CSV'),

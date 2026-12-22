@@ -17,7 +17,7 @@ const ICONS = {
 const NAV_ITEMS = [
   { id: 'log', label: 'Log' },
   { id: 'history', label: 'History' },
-  { id: 'situations', label: 'Situations' },
+  { id: 'situations', label: 'Triggers' },
   { id: 'settings', label: 'Settings' }
 ];
 

@@ -414,6 +414,20 @@ a { color: var(--primary); }
   cursor: pointer;
   transition: all 0.12s ease;
 }
+.score-grid-11 {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+@media (min-width: 560px) {
+  .score-grid-11 { grid-template-columns: repeat(11, 1fr); }
+}
+.score-btn-sm {
+  min-height: 36px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+.score-btn.sev-0  { --sc: #1a9470; --sc-soft: rgba(26, 148, 112, 0.13); }
 .score-btn.sev-1  { --sc: #1f9d63; --sc-soft: rgba(31, 157, 99, 0.14); }
 .score-btn.sev-2  { --sc: #34aa5d; --sc-soft: rgba(52, 170, 93, 0.14); }
 .score-btn.sev-3  { --sc: #58b957; --sc-soft: rgba(88, 185, 87, 0.15); }

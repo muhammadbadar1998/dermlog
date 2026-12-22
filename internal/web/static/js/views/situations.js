@@ -10,8 +10,8 @@ const SWATCH_COLORS = ['#2a6f5b', '#3a7ca5', '#7c5cbf', '#b84439', '#c47b27', '#
 export async function renderSituationsView(container, { navigate }) {
   container.appendChild(el('div', { class: 'page-header' },
     el('div', {},
-      el('h1', { class: 'page-title' }, 'Situations & Switches'),
-      el('p', { class: 'page-subtitle' }, 'Flip custom switches and filters to compare how your skin responds across situations.')
+      el('h1', { class: 'page-title' }, 'Triggers & Situations'),
+      el('p', { class: 'page-subtitle' }, 'Flip triggers and filters to compare how your skin responds across situations.')
     )
   ));
 
@@ -58,9 +58,9 @@ export async function renderSituationsView(container, { navigate }) {
   const renderTabs = () => {
     clear(tabsBar);
     [
-      ['explore', 'Switchboard'],
+      ['explore', 'Trigger Board'],
       ['ranking', 'Impact Ranking'],
-      ['manage', `Manage Switches (${switches.length})`]
+      ['manage', `Manage Triggers (${switches.length})`]
     ].forEach(([id, label]) => {
       tabsBar.appendChild(el('button', {
         type: 'button',
@@ -115,11 +115,11 @@ export async function renderSituationsView(container, { navigate }) {
       clear(switchControls);
       if (switches.length === 0) {
         switchControls.appendChild(el('div', { class: 'row-between' },
-          el('span', { class: 'card-muted' }, 'No custom switches created yet.'),
+          el('span', { class: 'card-muted' }, 'No triggers created yet.'),
           el('button', {
             type: 'button', class: 'btn btn-sm btn-primary',
             onclick: () => { activeTab = 'manage'; renderTabs(); renderBody(); }
-          }, '+ Create Switch')
+          }, '+ Create Trigger')
         ));
         return;
       }
@@ -201,7 +201,7 @@ export async function renderSituationsView(container, { navigate }) {
 
     const controlsCard = el('div', { class: 'card stack' },
       el('div', { class: 'card-title' },
-        el('span', {}, 'Situation Switchboard'),
+        el('span', {}, 'Trigger Board'),
         el('button', {
           type: 'button', class: 'btn btn-ghost btn-sm',
           onclick: () => {
@@ -359,8 +359,8 @@ export async function renderSituationsView(container, { navigate }) {
         const ranking = res.ranking || [];
         if (ranking.length === 0) {
           listWrap.appendChild(el('div', { class: 'card empty-state' },
-            el('strong', {}, 'No switches to rank yet'),
-            el('p', {}, 'Create switches in "Manage Switches" and tag entries to see correlations.')
+            el('strong', {}, 'No triggers to rank yet'),
+            el('p', {}, 'Create triggers in "Manage Triggers" and tag entries to see correlations.')
           ));
           return;
         }
@@ -408,7 +408,7 @@ export async function renderSituationsView(container, { navigate }) {
         el('label', { class: 'toggle-check' }, kwCheck, 'Include keyword matches')
       ),
       el('p', { class: 'card-muted', style: { margin: '0 4px 10px', fontSize: '12.5px' } },
-        'Click any switch to inspect it on the switchboard. Negative skin delta = skin tends to look better (closer to 1); positive = tends to flare.'
+        'Click any trigger to inspect it on the Trigger Board. Negative skin delta = skin tends to look better (closer to 1); positive = tends to flare.'
       ),
       listWrap
     );
@@ -418,14 +418,14 @@ export async function renderSituationsView(container, { navigate }) {
   // --- TAB 3: Manage Custom Switches + Retroactive Keyword Scan ---
   function renderManage() {
     const header = el('div', { class: 'row-between', style: { marginBottom: '12px' } },
-      el('span', { class: 'card-muted' }, 'Create custom switches and scan your past free-text notes to tag them retroactively.'),
-      el('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => openSwitchEditor(null) }, '+ New Switch')
+      el('span', { class: 'card-muted' }, 'Create custom triggers and scan your past free-text notes to tag them retroactively.'),
+      el('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => openSwitchEditor(null) }, '+ New Trigger')
     );
 
     const list = el('div', { class: 'stack' });
     if (switches.length === 0) {
       list.appendChild(el('div', { class: 'card empty-state' },
-        el('strong', {}, 'No custom switches yet'),
+        el('strong', {}, 'No custom triggers yet'),
         el('p', {}, 'Examples: Alcohol, Dairy, Cold Shower, Stressful Day, Wool Sweater, Humidifier.')
       ));
     } else {
@@ -446,7 +446,7 @@ export async function renderSituationsView(container, { navigate }) {
                 type: 'button', class: 'btn btn-ghost btn-sm',
                 style: { color: 'var(--danger)' },
                 onclick: async () => {
-                  const ok = await confirmDialog(`Delete "${sw.name}"?`, 'This removes the switch and its tags from entries. Your journal entries stay intact.');
+                  const ok = await confirmDialog(`Delete "${sw.name}"?`, 'This removes the trigger and its tags from entries. Your journal entries stay intact.');
                   if (!ok) return;
                   try {
                     await api.del(`/api/switches/${encodeURIComponent(sw.id)}`);
@@ -454,7 +454,7 @@ export async function renderSituationsView(container, { navigate }) {
                     await refreshMeta();
                     renderTabs();
                     renderBody();
-                    toast('Switch deleted');
+                    toast('Trigger deleted');
                   } catch (err) {
                     toast(err.message, 'error');
                   }
@@ -513,10 +513,10 @@ export async function renderSituationsView(container, { navigate }) {
         try {
           if (existing) {
             await api.put(`/api/switches/${encodeURIComponent(existing.id)}`, payload);
-            toast('Switch updated', 'success');
+            toast('Trigger updated', 'success');
           } else {
             await api.post('/api/switches', payload);
-            toast('Switch created', 'success');
+            toast('Trigger created', 'success');
           }
           await refreshMeta();
           renderTabs();
@@ -527,15 +527,15 @@ export async function renderSituationsView(container, { navigate }) {
         }
       }
     },
-      el('h3', { style: { margin: '0' } }, existing ? `Edit "${existing.name}"` : 'Create Custom Switch'),
-      el('div', { class: 'field' }, el('label', {}, 'Switch name'), nameIn),
+      el('h3', { style: { margin: '0' } }, existing ? `Edit "${existing.name}"` : 'Create Trigger'),
+      el('div', { class: 'field' }, el('label', {}, 'Trigger name'), nameIn),
       el('div', { class: 'field' }, el('label', {}, 'Category'), catIn),
       el('div', { class: 'field' }, el('label', {}, 'Auto-match keywords (comma-separated)'), kwIn),
       el('div', { class: 'field' }, el('label', {}, 'Description'), descIn),
       el('div', { class: 'field' }, el('label', {}, 'Color'), swatchRow),
       el('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '6px' } },
         el('button', { type: 'button', class: 'btn', onclick: () => close() }, 'Cancel'),
-        el('button', { type: 'submit', class: 'btn btn-primary' }, existing ? 'Save Changes' : 'Create Switch')
+        el('button', { type: 'submit', class: 'btn btn-primary' }, existing ? 'Save Changes' : 'Create Trigger')
       )
     ), { maxWidth: '460px' });
   }

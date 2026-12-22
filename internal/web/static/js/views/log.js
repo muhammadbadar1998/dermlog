@@ -6,7 +6,17 @@ import {
 
 const MOODS = ['Calm', 'Good', 'Okay', 'Tired', 'Stressed', 'Frustrated'];
 const CYCLE_PHASES = ['Period', 'Follicular', 'Ovulation', 'Luteal'];
+const STARTER_TRIGGERS = ['Dairy', 'Stress', 'Alcohol', 'Hot Shower', 'Dry Air', 'Fragrance', 'Sweat', 'Dust / Pollen', 'Wool / Rough Fabric'];
 const SWATCH_COLORS = ['#2a6f5b', '#3a7ca5', '#7c5cbf', '#b84439', '#c47b27', '#2f8f83', '#8c5a3c', '#5f6862'];
+
+function symptomSeverityLabel(score) {
+  if (score === null || score === undefined) return 'Optional';
+  if (score === 0) return '0 · None';
+  if (score <= 3) return `${score} · Mild`;
+  if (score <= 6) return `${score} · Moderate`;
+  if (score <= 8) return `${score} · High`;
+  return `${score} · Severe`;
+}
 
 function skinSeverityLabel(score) {
   if (score === null || score === undefined) return 'Optional · tap 1–10';
@@ -261,6 +271,66 @@ export async function renderLogView(container, { user, param, navigate }) {
   };
   renderSkinScore();
 
+  const pendingChipFlushers = [];
+  const tagsSummary = el('summary', {}, 'Medications & Substances (optional)');
+  const updateTagsSummary = () => {
+    const count = state.medications.size + state.substances.size;
+    tagsSummary.textContent = count > 0
+      ? `Medications & Substances · ${count} selected`
+      : 'Medications & Substances (optional)';
+  };
+  updateTagsSummary();
+
+  function buildChipPicker(title, set, options, placeholder, countsTowardTags = true) {
+    const allOpts = [...new Set([...(options || []), ...set])];
+    const chipWrap = el('div', { class: 'chip-list' });
+    const renderChips = () => {
+      clear(chipWrap);
+      allOpts.forEach((opt) => {
+        chipWrap.appendChild(el('button', {
+          type: 'button',
+          class: `chip ${set.has(opt) ? 'active' : ''}`,
+          onclick: () => {
+            if (set.has(opt)) set.delete(opt);
+            else set.add(opt);
+            renderChips();
+            if (countsTowardTags) updateTagsSummary();
+          }
+        }, opt));
+      });
+    };
+    renderChips();
+
+    const addInput = el('input', { type: 'text', class: 'input', placeholder, style: { flex: '1', minWidth: '140px' } });
+    const addCustom = () => {
+      const parts = addInput.value.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+      if (parts.length === 0) return;
+      for (const val of parts) {
+        if (!allOpts.includes(val)) allOpts.push(val);
+        set.add(val);
+      }
+      addInput.value = '';
+      renderChips();
+      if (countsTowardTags) updateTagsSummary();
+    };
+    pendingChipFlushers.push(addCustom);
+    addInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addCustom();
+      }
+    });
+
+    return el('div', { class: 'field' },
+      el('label', {}, title),
+      chipWrap,
+      el('div', { class: 'row', style: { marginTop: '4px' } },
+        addInput,
+        el('button', { type: 'button', class: 'btn btn-sm', onclick: addCustom }, 'Add')
+      )
+    );
+  }
+
   const severityCard = el('div', { class: 'card stack' },
     el('div', { class: 'card-title', style: { marginBottom: '2px' } },
       el('span', {}, 'How is your skin?'),
@@ -273,40 +343,10 @@ export async function renderLogView(container, { user, param, navigate }) {
         el('span', { class: 'sp-bad' }, '10 · Severe Flare')
       )
     ),
-    scoreGrid
+    scoreGrid,
+    el('hr', { class: 'divider', style: { margin: '6px 0' } }),
+    buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…', false)
   );
-
-  const makeSlider = (label, key) => {
-    const valSpan = el('span', { class: 'slider-val' }, state[key] === null ? '—' : String(state[key]));
-    const range = el('input', {
-      type: 'range', min: '0', max: '10', step: '1',
-      value: state[key] === null ? '0' : String(state[key]),
-      oninput: () => {
-        state[key] = Number(range.value);
-        valSpan.textContent = String(state[key]);
-        updateDetailScoresSummary();
-      }
-    });
-    const clearBtn = el('button', {
-      type: 'button', class: 'btn btn-ghost btn-sm',
-      style: { padding: '2px 6px', minHeight: '24px', fontSize: '11px' },
-      title: 'Clear rating',
-      onclick: () => {
-        state[key] = null;
-        range.value = '0';
-        valSpan.textContent = '—';
-        updateDetailScoresSummary();
-      }
-    }, '×');
-    return el('div', { class: 'row', style: { flexWrap: 'nowrap' } },
-      el('div', { class: 'slider-row', style: { flex: '1' } },
-        el('span', { class: 'label', style: { margin: '0' } }, label),
-        range,
-        valSpan
-      ),
-      clearBtn
-    );
-  };
 
   const detailScoresSummary = el('summary', {}, 'Itch, Redness & Dryness (optional)');
   const updateDetailScoresSummary = () => {
@@ -317,14 +357,51 @@ export async function renderLogView(container, { user, param, navigate }) {
   };
   updateDetailScoresSummary();
 
+  const makeSymptomSpectrum = (label, key) => {
+    const valSpan = el('span', {
+      class: 'card-muted',
+      style: { fontSize: '12px', fontWeight: '600' }
+    }, symptomSeverityLabel(state[key]));
+    const grid = el('div', { class: 'score-grid-11' });
+    const render = () => {
+      clear(grid);
+      valSpan.textContent = symptomSeverityLabel(state[key]);
+      for (let i = 0; i <= 10; i++) {
+        grid.appendChild(el('button', {
+          type: 'button',
+          class: `score-btn score-btn-sm sev-${i} ${state[key] === i ? 'active' : ''}`,
+          onclick: () => {
+            state[key] = state[key] === i ? null : i;
+            render();
+            updateDetailScoresSummary();
+          }
+        }, String(i)));
+      }
+    };
+    render();
+    return el('div', { class: 'stack', style: { gap: '6px' } },
+      el('div', { class: 'row-between' },
+        el('span', { class: 'label', style: { margin: '0' } }, label),
+        valSpan
+      ),
+      grid
+    );
+  };
+
   const hasDetailScores = state.itchScore !== null || state.rednessScore !== null || state.drynessScore !== null;
   const detailScoresDetails = el('details', { class: 'card-details', open: isEditing && hasDetailScores },
     detailScoresSummary,
     el('div', { class: 'details-body stack' },
-      el('div', { class: 'card-muted', style: { fontSize: '12px' } }, '0 = none · 10 = severe'),
-      makeSlider('Itch', 'itchScore'),
-      makeSlider('Redness', 'rednessScore'),
-      makeSlider('Dryness', 'drynessScore')
+      el('div', { class: 'spectrum-wrap' },
+        el('div', { class: 'spectrum-bar', 'aria-hidden': 'true' }),
+        el('div', { class: 'spectrum-labels' },
+          el('span', { class: 'sp-good' }, '0 · None'),
+          el('span', { class: 'sp-bad' }, '10 · Severe')
+        )
+      ),
+      makeSymptomSpectrum('Itch', 'itchScore'),
+      makeSymptomSpectrum('Redness', 'rednessScore'),
+      makeSymptomSpectrum('Dryness', 'drynessScore')
     )
   );
 
@@ -547,82 +624,58 @@ export async function renderLogView(container, { user, param, navigate }) {
     )
   );
 
-  // --- Chip picker builder for Body Areas / Medications / Substances ---
-  const tagsSummary = el('summary', {}, 'Medications, Substances & Body Areas (optional)');
-  const updateTagsSummary = () => {
-    const count = state.bodyAreas.size + state.medications.size + state.substances.size;
-    tagsSummary.textContent = count > 0
-      ? `Medications, Substances & Body Areas · ${count} selected`
-      : 'Medications, Substances & Body Areas (optional)';
-  };
-  updateTagsSummary();
-
-  function buildChipPicker(title, set, options, placeholder) {
-    const allOpts = [...new Set([...(options || []), ...set])];
-    const chipWrap = el('div', { class: 'chip-list' });
-    const renderChips = () => {
-      clear(chipWrap);
-      allOpts.forEach((opt) => {
-        chipWrap.appendChild(el('button', {
-          type: 'button',
-          class: `chip ${set.has(opt) ? 'active' : ''}`,
-          onclick: () => {
-            if (set.has(opt)) set.delete(opt);
-            else set.add(opt);
-            renderChips();
-            updateTagsSummary();
-          }
-        }, opt));
-      });
-    };
-    renderChips();
-
-    const addInput = el('input', { type: 'text', class: 'input', placeholder, style: { flex: '1', minWidth: '140px' } });
-    const addCustom = () => {
-      const val = addInput.value.trim();
-      if (!val) return;
-      if (!allOpts.includes(val)) allOpts.push(val);
-      set.add(val);
-      addInput.value = '';
-      renderChips();
-      updateTagsSummary();
-    };
-    addInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        addCustom();
-      }
-    });
-
-    return el('div', { class: 'field' },
-      el('label', {}, title),
-      chipWrap,
-      el('div', { class: 'row', style: { marginTop: '4px' } },
-        addInput,
-        el('button', { type: 'button', class: 'btn btn-sm', onclick: addCustom }, 'Add')
-      )
-    );
-  }
-
-  const hasTags = state.bodyAreas.size > 0 || state.medications.size > 0 || state.substances.size > 0;
+  // --- Medications & Substances collapsible card ---
+  const hasTags = state.medications.size > 0 || state.substances.size > 0;
   const tagsDetails = el('details', { class: 'card-details', open: isEditing && hasTags },
     tagsSummary,
     el('div', { class: 'details-body stack' },
-      buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…'),
-      el('hr', { class: 'divider' }),
       buildChipPicker('Medications / creams', state.medications, suggestions.medications, 'e.g. Hydrocortisone, Zyrtec…'),
       el('hr', { class: 'divider' }),
       buildChipPicker('Substances / exposures', state.substances, suggestions.substances, 'e.g. Alcohol, Coffee, Dairy…')
     )
   );
 
-  // --- Custom Switches card ---
+  // --- Triggers card (auto-suggests saved & starter triggers and adds inline) ---
   const switchListWrap = el('div', { class: 'stack' });
+  const triggerSuggestWrap = el('div', { class: 'chip-list' });
+  const triggerSuggestLabel = el('span', { class: 'card-muted', style: { fontSize: '12px' } }, 'Quick-add suggestions:');
+  const triggerSuggestSection = el('div', { class: 'stack', style: { gap: '6px' } }, triggerSuggestLabel, triggerSuggestWrap);
+
+  const quickAddTrigger = async (rawName) => {
+    const name = String(rawName || '').trim();
+    if (!name) return false;
+    const existing = switches.find((s) => s.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      state.switches[existing.id] = 1;
+      renderSwitches();
+      renderTriggerSuggestions();
+      return true;
+    }
+    try {
+      const color = SWATCH_COLORS[switches.length % SWATCH_COLORS.length];
+      const res = await api.post('/api/switches', {
+        name,
+        category: 'Trigger',
+        color,
+        keywords: [name.toLowerCase()]
+      });
+      switches.push(res.switch);
+      state.switches[res.switch.id] = 1;
+      renderSwitches();
+      renderTriggerSuggestions();
+      toast(`Added trigger "${res.switch.name}" (ON)`, 'success');
+      return true;
+    } catch (err) {
+      toast(err.message, 'error');
+      return false;
+    }
+  };
+
   const renderSwitches = () => {
     clear(switchListWrap);
     if (switches.length === 0) {
-      switchListWrap.appendChild(el('div', { class: 'card-muted' },
-        'No custom switches yet. Create switches like "Cold Shower", "Alcohol", or "Dairy" to test how your skin reacts.'
+      switchListWrap.appendChild(el('div', { class: 'card-muted', style: { fontSize: '13px' } },
+        'No triggers added yet — tap a suggestion below or type your own.'
       ));
       return;
     }
@@ -649,12 +702,58 @@ export async function renderLogView(container, { user, param, navigate }) {
       ));
     });
   };
+
+  const renderTriggerSuggestions = () => {
+    clear(triggerSuggestWrap);
+    const existingNames = new Set(switches.map((s) => s.name.toLowerCase()));
+    const pool = [];
+    const seen = new Set();
+    for (const raw of [...(suggestions.substances || []), ...STARTER_TRIGGERS]) {
+      const trimmed = String(raw || '').trim();
+      const key = trimmed.toLowerCase();
+      if (!trimmed || existingNames.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      pool.push(trimmed);
+      if (pool.length >= 10) break;
+    }
+    if (pool.length === 0) {
+      triggerSuggestSection.hidden = true;
+      return;
+    }
+    triggerSuggestSection.hidden = false;
+    pool.forEach((name) => {
+      triggerSuggestWrap.appendChild(el('button', {
+        type: 'button',
+        class: 'chip',
+        onclick: () => quickAddTrigger(name)
+      }, `+ ${name}`));
+    });
+  };
+
   renderSwitches();
+  renderTriggerSuggestions();
+
+  const triggerAddIn = el('input', {
+    type: 'text', class: 'input',
+    placeholder: 'Quick-add trigger (e.g. Dairy, Stress, Hot Shower)…',
+    style: { flex: '1', minWidth: '140px' }
+  });
+  const submitTriggerAdd = async () => {
+    const val = triggerAddIn.value.trim();
+    if (!val) return;
+    if (await quickAddTrigger(val)) triggerAddIn.value = '';
+  };
+  triggerAddIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitTriggerAdd();
+    }
+  });
 
   const openQuickSwitchModal = () => {
-    let selectedColor = SWATCH_COLORS[0];
+    let selectedColor = SWATCH_COLORS[switches.length % SWATCH_COLORS.length];
     const nameIn = el('input', { type: 'text', class: 'input', placeholder: 'e.g. Alcohol, Cold Shower, Wool Sweater', required: true });
-    const catIn = el('input', { type: 'text', class: 'input', placeholder: 'e.g. Diet, Routine, Environment', value: 'General' });
+    const catIn = el('input', { type: 'text', class: 'input', placeholder: 'e.g. Diet, Routine, Environment', value: 'Trigger' });
     const kwIn = el('input', { type: 'text', class: 'input', placeholder: 'comma-separated words to match past notes' });
     const swatchRow = el('div', { class: 'swatch-row' });
     const renderSwatches = () => {
@@ -678,38 +777,44 @@ export async function renderLogView(container, { user, param, navigate }) {
           const keywords = kwIn.value.split(',').map((s) => s.trim()).filter(Boolean);
           const res = await api.post('/api/switches', {
             name: nameIn.value.trim(),
-            category: catIn.value.trim() || 'General',
+            category: catIn.value.trim() || 'Trigger',
             color: selectedColor,
             keywords
           });
           switches.push(res.switch);
           state.switches[res.switch.id] = 1;
           renderSwitches();
-          toast(`Created switch "${res.switch.name}"`, 'success');
+          renderTriggerSuggestions();
+          toast(`Created trigger "${res.switch.name}"`, 'success');
           close();
         } catch (err) {
           toast(err.message, 'error');
         }
       }
     },
-      el('h3', { style: { margin: '0' } }, 'New Custom Switch'),
+      el('h3', { style: { margin: '0' } }, 'New Trigger'),
       el('div', { class: 'field' }, el('label', {}, 'Name'), nameIn),
       el('div', { class: 'field' }, el('label', {}, 'Category'), catIn),
       el('div', { class: 'field' }, el('label', {}, 'Auto-match keywords (optional)'), kwIn),
       el('div', { class: 'field' }, el('label', {}, 'Color'), swatchRow),
       el('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '6px' } },
         el('button', { type: 'button', class: 'btn', onclick: () => close() }, 'Cancel'),
-        el('button', { type: 'submit', class: 'btn btn-primary' }, 'Create Switch')
+        el('button', { type: 'submit', class: 'btn btn-primary' }, 'Create Trigger')
       )
     ), { maxWidth: '420px' });
   };
 
   const switchesCard = el('div', { class: 'card stack' },
     el('div', { class: 'card-title' },
-      el('span', {}, 'Situation Switches'),
-      el('button', { type: 'button', class: 'btn btn-sm', onclick: openQuickSwitchModal }, '+ New Switch')
+      el('span', {}, 'Triggers'),
+      el('button', { type: 'button', class: 'btn btn-sm', onclick: openQuickSwitchModal }, '+ New Trigger')
     ),
-    switchListWrap
+    switchListWrap,
+    el('div', { class: 'row', style: { marginTop: '2px' } },
+      triggerAddIn,
+      el('button', { type: 'button', class: 'btn btn-sm', onclick: submitTriggerAdd }, 'Add')
+    ),
+    triggerSuggestSection
   );
 
   // --- Photos card ---
@@ -798,6 +903,7 @@ export async function renderLogView(container, { user, param, navigate }) {
     type: 'button',
     class: 'btn btn-primary btn-block',
     onclick: async () => {
+      pendingChipFlushers.forEach((fn) => fn());
       saveBtn.disabled = true;
       saveBtn.textContent = 'Saving…';
       const payload = {

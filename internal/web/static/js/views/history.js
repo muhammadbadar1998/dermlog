@@ -8,7 +8,7 @@ export async function renderHistoryView(container, { navigate }) {
   container.appendChild(el('div', { class: 'page-header' },
     el('div', {},
       el('h1', { class: 'page-title' }, 'History'),
-      el('p', { class: 'page-subtitle' }, 'Search past logs, tag switches retroactively, and compare photos side-by-side.')
+      el('p', { class: 'page-subtitle' }, 'Search past logs, tag triggers retroactively, and compare photos side-by-side.')
     ),
     el('div', { class: 'row' },
       el('button', { class: 'btn btn-sm', type: 'button', onclick: () => navigate('#report') }, 'Visit Report'),
@@ -109,12 +109,12 @@ export async function renderHistoryView(container, { navigate }) {
     const fromIn = el('input', { type: 'date', class: 'input' });
     const toIn = el('input', { type: 'date', class: 'input' });
     const swSel = el('select', { class: 'select' },
-      el('option', { value: '' }, 'Any switch'),
+      el('option', { value: '' }, 'Any trigger'),
       ...switches.map((sw) => el('option', { value: sw.id }, sw.name))
     );
     const swStateSel = el('select', { class: 'select' },
-      el('option', { value: '1' }, 'Switch: ON'),
-      el('option', { value: '0' }, 'Switch: OFF')
+      el('option', { value: '1' }, 'Trigger: ON'),
+      el('option', { value: '0' }, 'Trigger: OFF')
     );
     const areaSel = el('select', { class: 'select' },
       el('option', { value: '' }, 'Any body area'),

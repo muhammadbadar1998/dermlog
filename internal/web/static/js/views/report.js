@@ -151,9 +151,9 @@ export async function renderReportView(container, { navigate }) {
       return el('div', { class: 'card stack' },
         el('h3', { class: 'card-title' }, title),
         usable.length === 0
-          ? el('div', { class: 'card-muted' }, 'Not enough tagged switch days yet.')
+          ? el('div', { class: 'card-muted' }, 'Not enough tagged trigger days yet.')
           : el('table', { class: 'report-table' },
-              el('thead', {}, el('tr', {}, el('th', {}, 'Switch'), el('th', {}, 'ON Days'), el('th', {}, 'Skin Δ'), el('th', {}, 'Itch Δ'))),
+              el('thead', {}, el('tr', {}, el('th', {}, 'Trigger'), el('th', {}, 'ON Days'), el('th', {}, 'Skin Δ'), el('th', {}, 'Itch Δ'))),
               el('tbody', {},
                 ...usable.map((r) =>
                   el('tr', {},
@@ -169,8 +169,8 @@ export async function renderReportView(container, { navigate }) {
     };
 
     reportWrap.appendChild(el('div', { class: 'grid-2' },
-      buildRankTable('Switch Correlations (Same Day)', rankSame),
-      buildRankTable('Switch Correlations (Next Day +1d)', rankNext)
+      buildRankTable('Trigger Correlations (Same Day)', rankSame),
+      buildRankTable('Trigger Correlations (Next Day +1d)', rankNext)
     ));
 
     // Optional Photos section (pick earliest and latest in period per area, max 6)
