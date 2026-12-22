@@ -452,4 +452,48 @@ func TestMultiMoodNormalizationAndFilter(t *testing.T) {
 	if res.Matched.Days != 1 || len(res.MatchingEntries) != 1 {
 		t.Fatalf("expected 1 matching day for mood=stressed, got %+v", res.Matched)
 	}
+
+	// Custom logged mood appears in suggestions and can be hidden/restored
+	if _, err := st.CreateEntry(ctx, user.ID, store.EntryInput{
+		LoggedAt:  "2026-12-22T14:00:00Z",
+		LocalDate: "2026-12-22",
+		Mood:      "Anxious",
+	}); err != nil {
+		t.Fatalf("create custom mood entry: %v", err)
+	}
+	sug, err := st.GetSuggestions(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get suggestions: %v", err)
+	}
+	hasMood := func(list []string, target string) bool {
+		for _, m := range list {
+			if strings.EqualFold(m, target) {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasMood(sug.Moods, "Calm") || !hasMood(sug.Moods, "Anxious") {
+		t.Fatalf("expected default Calm and custom Anxious moods, got %+v", sug.Moods)
+	}
+	if err := st.HideSuggestion(ctx, user.ID, "mood", "Tired"); err != nil {
+		t.Fatalf("hide mood: %v", err)
+	}
+	sugHidden, err := st.GetSuggestions(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get suggestions after hide: %v", err)
+	}
+	if hasMood(sugHidden.Moods, "Tired") {
+		t.Fatalf("expected Tired hidden from moods, got %+v", sugHidden.Moods)
+	}
+	if err := st.UnhideSuggestion(ctx, user.ID, "mood", "tired"); err != nil {
+		t.Fatalf("unhide mood: %v", err)
+	}
+	sugRestored, err := st.GetSuggestions(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get suggestions after unhide: %v", err)
+	}
+	if !hasMood(sugRestored.Moods, "Tired") {
+		t.Fatalf("expected Tired restored to moods, got %+v", sugRestored.Moods)
+	}
 }

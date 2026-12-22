@@ -112,6 +112,7 @@ type Suggestions struct {
 	Medications      []string `json:"medications"`
 	Substances       []string `json:"substances"`
 	MoisturizerNotes []string `json:"moisturizer_notes"`
+	Moods            []string `json:"moods"`
 	HiddenTriggers   []string `json:"hidden_triggers"`
 }
 
@@ -121,10 +122,15 @@ var validSuggestionKinds = map[string]bool{
 	"substance":   true,
 	"moisturizer": true,
 	"trigger":     true,
+	"mood":        true,
 }
 
 var defaultBodyAreas = []string{
 	"Face", "Neck", "Hands", "Wrists", "Inner Elbows", "Arms", "Behind Knees", "Legs", "Scalp", "Torso",
+}
+
+var defaultMoods = []string{
+	"Calm", "Good", "Okay", "Tired", "Stressed", "Frustrated",
 }
 
 func splitMoods(raw string) []string {
@@ -798,7 +804,7 @@ func (s *Store) GetSuggestions(ctx context.Context, userID string) (*Suggestions
 	_ = hRows.Close()
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT medications_json, substances_json, body_areas_json, moisturizer_notes
+		SELECT medications_json, substances_json, body_areas_json, moisturizer_notes, mood
 		FROM entries WHERE user_id = ? ORDER BY logged_at DESC LIMIT 300`, userID)
 	if err != nil {
 		return nil, err
@@ -806,15 +812,17 @@ func (s *Store) GetSuggestions(ctx context.Context, userID string) (*Suggestions
 	defer rows.Close()
 
 	areas := append([]string{}, defaultBodyAreas...)
+	moods := append([]string{}, defaultMoods...)
 	var meds, subs, mNotes []string
 	for rows.Next() {
-		var medsJ, subsJ, areasJ, mNote string
-		if err := rows.Scan(&medsJ, &subsJ, &areasJ, &mNote); err != nil {
+		var medsJ, subsJ, areasJ, mNote, moodStr string
+		if err := rows.Scan(&medsJ, &subsJ, &areasJ, &mNote, &moodStr); err != nil {
 			return nil, err
 		}
 		meds = append(meds, decodeStringSlice(medsJ)...)
 		subs = append(subs, decodeStringSlice(subsJ)...)
 		areas = append(areas, decodeStringSlice(areasJ)...)
+		moods = append(moods, splitMoods(moodStr)...)
 		if strings.TrimSpace(mNote) != "" {
 			for _, part := range strings.FieldsFunc(mNote, func(r rune) bool { return r == ',' || r == ';' }) {
 				if p := strings.TrimSpace(part); p != "" {
@@ -832,6 +840,7 @@ func (s *Store) GetSuggestions(ctx context.Context, userID string) (*Suggestions
 		Medications:      filterHidden(cleanStringSlice(meds), hiddenByKind["medication"]),
 		Substances:       filterHidden(cleanStringSlice(subs), hiddenByKind["substance"]),
 		MoisturizerNotes: filterHidden(cleanStringSlice(mNotes), hiddenByKind["moisturizer"]),
+		Moods:            filterHidden(cleanStringSlice(moods), hiddenByKind["mood"]),
 		HiddenTriggers:   hiddenTriggers,
 	}, nil
 }

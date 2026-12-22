@@ -413,6 +413,28 @@ func TestAPIEndToEnd(t *testing.T) {
 	}
 
 	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries/suggestions/hide", map[string]string{
+		"kind":  "mood",
+		"value": "Tired",
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("hide mood suggestion failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	resp, err = client.Get(srv.URL + "/api/entries/suggestions")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get suggestions after mood hide failed: resp=%v err=%v", resp, err)
+	}
+	var sugMoodOut store.Suggestions
+	_ = json.NewDecoder(resp.Body).Decode(&sugMoodOut)
+	_ = resp.Body.Close()
+	for _, m := range sugMoodOut.Moods {
+		if strings.EqualFold(m, "Tired") {
+			t.Fatalf("expected Tired to be hidden from mood suggestions, got %+v", sugMoodOut.Moods)
+		}
+	}
+
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries/suggestions/hide", map[string]string{
 		"kind":  "bogus",
 		"value": "Nope",
 	}, true)

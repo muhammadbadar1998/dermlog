@@ -81,7 +81,7 @@ export async function renderLogView(container, { user, param, query, navigate })
   const loading = el('div', { class: 'card card-muted' }, 'Loading form…');
   container.appendChild(loading);
 
-  let suggestions = { body_areas: [], medications: [], substances: [], moisturizer_notes: [], hidden_triggers: [] };
+  let suggestions = { body_areas: [], medications: [], substances: [], moisturizer_notes: [], moods: [], hidden_triggers: [] };
   let switches = [];
   let existing = null;
   let latestEntry = null;
@@ -422,6 +422,11 @@ export async function renderLogView(container, { user, param, query, navigate })
     ));
   }
 
+  const replaceSet = (targetSet, items) => {
+    targetSet.clear();
+    for (const item of items || []) targetSet.add(item);
+  };
+
   // Unfinished draft recovery banner (Continue or Erase)
   const savedDraft = loadSavedDraft();
   if (savedDraft) {
@@ -452,10 +457,10 @@ export async function renderLogView(container, { user, param, query, navigate })
             state.restingHR = savedDraft.restingHR !== undefined && savedDraft.restingHR !== null ? String(savedDraft.restingHR) : '';
             state.hrvMs = savedDraft.hrvMs !== undefined && savedDraft.hrvMs !== null ? String(savedDraft.hrvMs) : '';
             state.cyclePhase = savedDraft.cyclePhase || '';
-            state.moods = new Set(parseMoods(Array.isArray(savedDraft.moods) ? savedDraft.moods : savedDraft.mood));
-            state.bodyAreas = new Set(Array.isArray(savedDraft.bodyAreas) ? savedDraft.bodyAreas : []);
-            state.medications = new Set(Array.isArray(savedDraft.medications) ? savedDraft.medications : []);
-            state.substances = new Set(Array.isArray(savedDraft.substances) ? savedDraft.substances : []);
+            replaceSet(state.moods, parseMoods(Array.isArray(savedDraft.moods) ? savedDraft.moods : savedDraft.mood));
+            replaceSet(state.bodyAreas, Array.isArray(savedDraft.bodyAreas) ? savedDraft.bodyAreas : []);
+            replaceSet(state.medications, Array.isArray(savedDraft.medications) ? savedDraft.medications : []);
+            replaceSet(state.substances, Array.isArray(savedDraft.substances) ? savedDraft.substances : []);
             state.switches = { ...(savedDraft.switches || {}) };
 
             refreshFormFromState();
@@ -518,8 +523,8 @@ export async function renderLogView(container, { user, param, query, navigate })
           onclick: () => {
             state.moisturizerCount = latestEntry.moisturizer_count || 0;
             state.moisturizerNotes = latestEntry.moisturizer_notes || '';
-            state.medications = new Set(latestEntry.medications || []);
-            state.substances = new Set(latestEntry.substances || []);
+            replaceSet(state.medications, latestEntry.medications || []);
+            replaceSet(state.substances, latestEntry.substances || []);
             state.switches = { ...(latestEntry.switches || {}) };
             moistCountInput.value = state.moisturizerCount > 0 ? String(state.moisturizerCount) : '';
             moistNoteInput.value = state.moisturizerNotes;
@@ -719,14 +724,16 @@ export async function renderLogView(container, { user, param, query, navigate })
       const parts = addInput.value.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
       if (parts.length === 0) return;
       for (const val of parts) {
-        if (!allOpts.some((x) => x.toLowerCase() === val.toLowerCase())) allOpts.push(val);
-        set.add(val);
+        const existingOpt = allOpts.find((x) => x.toLowerCase() === val.toLowerCase());
+        const canonical = existingOpt || val;
+        if (!existingOpt) allOpts.push(canonical);
+        set.add(canonical);
         if (kind) {
-          api.delJSON('/api/entries/suggestions/hide', { kind, value: val }).catch(() => {});
+          api.delJSON('/api/entries/suggestions/hide', { kind, value: canonical }).catch(() => {});
           if (kind === 'substance') {
             if (!suggestions.substances) suggestions.substances = [];
-            if (!suggestions.substances.some((s) => s.toLowerCase() === val.toLowerCase())) {
-              suggestions.substances.push(val);
+            if (!suggestions.substances.some((s) => s.toLowerCase() === canonical.toLowerCase())) {
+              suggestions.substances.push(canonical);
             }
             if (onSubstancesChanged) onSubstancesChanged();
           }
@@ -987,31 +994,14 @@ export async function renderLogView(container, { user, param, query, navigate })
   };
   renderCycleChips();
 
-  const moodWrap = el('div', { class: 'chip-list' });
-  const renderMoods = () => {
-    clear(moodWrap);
-    const options = [...MOODS];
-    const lowerSeen = new Set(options.map((m) => m.toLowerCase()));
-    for (const m of state.moods) {
-      if (!lowerSeen.has(m.toLowerCase())) {
-        lowerSeen.add(m.toLowerCase());
-        options.push(m);
-      }
-    }
-    options.forEach((m) => {
-      const activeKey = [...state.moods].find((s) => s.toLowerCase() === m.toLowerCase());
-      moodWrap.appendChild(el('button', {
-        type: 'button',
-        class: `chip ${activeKey ? 'active' : ''}`,
-        onclick: () => {
-          if (activeKey) state.moods.delete(activeKey);
-          else state.moods.add(m);
-          renderMoods();
-        }
-      }, m));
-    });
-  };
-  renderMoods();
+  const moodPicker = buildChipPicker(
+    'How are you feeling? (optional · select any)',
+    state.moods,
+    Array.isArray(suggestions.moods) ? suggestions.moods : MOODS,
+    'Add feeling… (e.g. Anxious, Exhausted)',
+    false,
+    'mood'
+  );
 
   const syncNotice = el('div', { class: 'card-muted', style: { fontSize: '12px' }, hidden: true });
   const fitbitSyncBtn = healthStatus.connected ? el('button', {
@@ -1082,7 +1072,7 @@ export async function renderLogView(container, { user, param, query, navigate })
         moistQuickWrap
       )
     ),
-    el('div', { class: 'field' }, el('label', {}, 'How are you feeling? (optional · select any)'), moodWrap)
+    moodPicker
   );
 
   const healthMetricsCard = el('div', { class: 'card stack' },
@@ -1495,7 +1485,6 @@ export async function renderLogView(container, { user, param, query, navigate })
     moistCountInput.value = state.moisturizerCount > 0 ? String(state.moisturizerCount) : '';
     moistNoteInput.value = state.moisturizerNotes;
     renderMoistChips();
-    renderMoods();
     sleepInput.value = state.sleepHours;
     renderSleepDots();
     renderWokeUp();

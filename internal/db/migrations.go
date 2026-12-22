@@ -252,6 +252,24 @@ CREATE TABLE IF NOT EXISTS routine_changes (
 CREATE INDEX IF NOT EXISTS idx_routine_changes_user_date ON routine_changes(user_id, started_on DESC);
 `,
 	},
+	{
+		version: 9,
+		name:    "add_mood_hidden_suggestions",
+		sql: `
+CREATE TABLE hidden_suggestions_new (
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('body_area', 'medication', 'substance', 'moisturizer', 'trigger', 'mood')),
+	value_lower TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (user_id, kind, value_lower)
+);
+INSERT INTO hidden_suggestions_new (user_id, kind, value_lower, created_at)
+SELECT user_id, kind, value_lower, created_at FROM hidden_suggestions;
+DROP TABLE hidden_suggestions;
+ALTER TABLE hidden_suggestions_new RENAME TO hidden_suggestions;
+CREATE INDEX IF NOT EXISTS idx_hidden_suggestions_user ON hidden_suggestions(user_id, kind);
+`,
+	},
 }
 
 func migrate(sqlDB *sql.DB) error {

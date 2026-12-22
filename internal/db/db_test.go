@@ -52,8 +52,8 @@ func TestOpenMigrateIdempotentAndPragmas(t *testing.T) {
 	if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("query schema_migrations: %v", err)
 	}
-	if count != 8 {
-		t.Fatalf("expected 8 applied migrations, got %d", count)
+	if count != 9 {
+		t.Fatalf("expected 9 applied migrations, got %d", count)
 	}
 
 	// Verify migration 4 & 5 added weather and health columns.
