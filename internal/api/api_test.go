@@ -374,6 +374,38 @@ func TestAPIEndToEnd(t *testing.T) {
 		t.Fatalf("expected unconnected health status by default")
 	}
 
+	// Hide suggestion removes it from GET /api/entries/suggestions; invalid kind returns 400
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries/suggestions/hide", map[string]string{
+		"kind":  "body_area",
+		"value": "Scalp",
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("hide suggestion failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	resp, err = client.Get(srv.URL + "/api/entries/suggestions")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get suggestions failed: resp=%v err=%v", resp, err)
+	}
+	var sugOut store.Suggestions
+	_ = json.NewDecoder(resp.Body).Decode(&sugOut)
+	_ = resp.Body.Close()
+	for _, a := range sugOut.BodyAreas {
+		if strings.EqualFold(a, "Scalp") {
+			t.Fatalf("expected Scalp to be hidden from suggestions, got %+v", sugOut.BodyAreas)
+		}
+	}
+
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries/suggestions/hide", map[string]string{
+		"kind":  "bogus",
+		"value": "Nope",
+	}, true)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid suggestion kind, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
 	// Static PWA files served
 	for _, path := range []string{"/", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png", "/js/views/report.js"} {
 		r, err := client.Get(srv.URL + path)

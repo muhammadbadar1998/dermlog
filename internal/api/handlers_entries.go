@@ -69,6 +69,40 @@ func (s *Server) handleGetSuggestions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sug)
 }
 
+func (s *Server) handleHideSuggestion(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	var body struct {
+		Kind  string `json:"kind"`
+		Value string `json:"value"`
+	}
+	if err := decodeJSON(w, r, 16<<10, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	if err := s.store.HideSuggestion(r.Context(), u.ID, body.Kind, body.Value); err != nil {
+		handleStoreErr(w, err, "hide suggestion")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleUnhideSuggestion(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	var body struct {
+		Kind  string `json:"kind"`
+		Value string `json:"value"`
+	}
+	if err := decodeJSON(w, r, 16<<10, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	if err := s.store.UnhideSuggestion(r.Context(), u.ID, body.Kind, body.Value); err != nil {
+		handleStoreErr(w, err, "unhide suggestion")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleGetEntry(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
 	entryID := r.PathValue("id")

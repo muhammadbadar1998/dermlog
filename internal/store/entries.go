@@ -104,6 +104,15 @@ type Suggestions struct {
 	Medications      []string `json:"medications"`
 	Substances       []string `json:"substances"`
 	MoisturizerNotes []string `json:"moisturizer_notes"`
+	HiddenTriggers   []string `json:"hidden_triggers"`
+}
+
+var validSuggestionKinds = map[string]bool{
+	"body_area":   true,
+	"medication":  true,
+	"substance":   true,
+	"moisturizer": true,
+	"trigger":     true,
 }
 
 var defaultBodyAreas = []string{
@@ -670,8 +679,83 @@ func (s *Store) SetEntrySwitch(ctx context.Context, userID, entryID, switchID st
 	return err
 }
 
-// GetSuggestions returns deduplicated past values for quick-pick chips.
+// HideSuggestion hides an auto-suggested chip value for userID without altering past entries.
+func (s *Store) HideSuggestion(ctx context.Context, userID, kind, value string) error {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	valLower := strings.ToLower(strings.TrimSpace(value))
+	if !validSuggestionKinds[kind] {
+		return fmt.Errorf("%w: invalid suggestion kind", ErrInvalidInput)
+	}
+	if valLower == "" {
+		return fmt.Errorf("%w: suggestion value is required", ErrInvalidInput)
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR IGNORE INTO hidden_suggestions (user_id, kind, value_lower, created_at)
+		VALUES (?, ?, ?, ?)`,
+		userID, kind, valLower, nowUTC(),
+	)
+	return err
+}
+
+// UnhideSuggestion restores a previously hidden auto-suggested chip value for userID.
+func (s *Store) UnhideSuggestion(ctx context.Context, userID, kind, value string) error {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	valLower := strings.ToLower(strings.TrimSpace(value))
+	if !validSuggestionKinds[kind] {
+		return fmt.Errorf("%w: invalid suggestion kind", ErrInvalidInput)
+	}
+	if valLower == "" {
+		return fmt.Errorf("%w: suggestion value is required", ErrInvalidInput)
+	}
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM hidden_suggestions WHERE user_id = ? AND kind = ? AND value_lower = ?`,
+		userID, kind, valLower,
+	)
+	return err
+}
+
+func filterHidden(items []string, hidden map[string]bool) []string {
+	if len(hidden) == 0 {
+		return items
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if !hidden[strings.ToLower(strings.TrimSpace(it))] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// GetSuggestions returns deduplicated past values for quick-pick chips, excluding hidden suggestions.
 func (s *Store) GetSuggestions(ctx context.Context, userID string) (*Suggestions, error) {
+	hiddenByKind := make(map[string]map[string]bool)
+	hiddenTriggers := make([]string, 0)
+	hRows, err := s.db.QueryContext(ctx, `
+		SELECT kind, value_lower FROM hidden_suggestions WHERE user_id = ?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	for hRows.Next() {
+		var kind, val string
+		if err := hRows.Scan(&kind, &val); err != nil {
+			_ = hRows.Close()
+			return nil, err
+		}
+		if hiddenByKind[kind] == nil {
+			hiddenByKind[kind] = make(map[string]bool)
+		}
+		hiddenByKind[kind][val] = true
+		if kind == "trigger" {
+			hiddenTriggers = append(hiddenTriggers, val)
+		}
+	}
+	if err := hRows.Err(); err != nil {
+		_ = hRows.Close()
+		return nil, err
+	}
+	_ = hRows.Close()
+
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT medications_json, substances_json, body_areas_json, moisturizer_notes
 		FROM entries WHERE user_id = ? ORDER BY logged_at DESC LIMIT 300`, userID)
@@ -703,10 +787,11 @@ func (s *Store) GetSuggestions(ctx context.Context, userID string) (*Suggestions
 	}
 
 	return &Suggestions{
-		BodyAreas:        cleanStringSlice(areas),
-		Medications:      cleanStringSlice(meds),
-		Substances:       cleanStringSlice(subs),
-		MoisturizerNotes: cleanStringSlice(mNotes),
+		BodyAreas:        filterHidden(cleanStringSlice(areas), hiddenByKind["body_area"]),
+		Medications:      filterHidden(cleanStringSlice(meds), hiddenByKind["medication"]),
+		Substances:       filterHidden(cleanStringSlice(subs), hiddenByKind["substance"]),
+		MoisturizerNotes: filterHidden(cleanStringSlice(mNotes), hiddenByKind["moisturizer"]),
+		HiddenTriggers:   hiddenTriggers,
 	}, nil
 }
 

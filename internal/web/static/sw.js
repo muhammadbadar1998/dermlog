@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dermlog-shell-v8';
+const CACHE_NAME = 'dermlog-shell-v9';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

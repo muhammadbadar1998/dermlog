@@ -52,8 +52,8 @@ func TestOpenMigrateIdempotentAndPragmas(t *testing.T) {
 	if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("query schema_migrations: %v", err)
 	}
-	if count != 5 {
-		t.Fatalf("expected 5 applied migrations, got %d", count)
+	if count != 6 {
+		t.Fatalf("expected 6 applied migrations, got %d", count)
 	}
 
 	// Verify migration 4 & 5 added weather and health columns.
@@ -86,8 +86,8 @@ func TestOpenMigrateIdempotentAndPragmas(t *testing.T) {
 		t.Fatalf("expected entries.source column with default 'manual', got %d", colCount)
 	}
 
-	// Verify migration 3 & 5 created OAuth, token, and health tables.
-	for _, tbl := range []string{"oauth_clients", "oauth_codes", "api_tokens", "health_connections"} {
+	// Verify migration 3, 5 & 6 created OAuth, token, health, and hidden_suggestions tables.
+	for _, tbl := range []string{"oauth_clients", "oauth_codes", "api_tokens", "health_connections", "hidden_suggestions"} {
 		var exists int
 		if err := d2.SQL.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", tbl).Scan(&exists); err != nil {
 			t.Fatalf("check table %s: %v", tbl, err)

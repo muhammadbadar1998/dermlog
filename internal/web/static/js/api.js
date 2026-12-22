@@ -49,6 +49,7 @@ export const api = {
   put: (path, body, opts) => request('PUT', path, body, opts),
   patch: (path, body, opts) => request('PATCH', path, body, opts),
   del: (path, opts) => request('DELETE', path, undefined, opts),
+  delJSON: (path, body, opts) => request('DELETE', path, body, opts),
   uploadPhoto: (entryId, file, caption = '', bodyArea = '') => {
     const fd = new FormData();
     fd.append('photo', file);

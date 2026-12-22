@@ -208,6 +208,20 @@ CREATE TABLE IF NOT EXISTS health_connections (
 );
 `,
 	},
+	{
+		version: 6,
+		name:    "add_hidden_suggestions",
+		sql: `
+CREATE TABLE IF NOT EXISTS hidden_suggestions (
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('body_area', 'medication', 'substance', 'moisturizer', 'trigger')),
+	value_lower TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (user_id, kind, value_lower)
+);
+CREATE INDEX IF NOT EXISTS idx_hidden_suggestions_user ON hidden_suggestions(user_id, kind);
+`,
+	},
 }
 
 func migrate(sqlDB *sql.DB) error {

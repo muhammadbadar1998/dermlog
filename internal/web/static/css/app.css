@@ -63,7 +63,7 @@ button, input, textarea, select {
   font: inherit;
   color: inherit;
 }
-button, a, .chip, .dot-btn, .score-btn, .seg button, .sw-pill, summary {
+button, a, .chip, .chip-x, .dot-btn, .score-btn, .seg button, .sw-pill, summary {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
@@ -568,6 +568,41 @@ details.card-details > .details-body {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+}
+.chip-list.has-dismiss {
+  gap: 10px 9px;
+  padding-top: 4px;
+}
+.chip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.chip-x {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.chip-x:hover, .chip-x:active {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
 }
 .chip {
   display: inline-flex;

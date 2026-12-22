@@ -84,6 +84,8 @@ func NewServer(
 	mux.Handle("GET /api/entries", authed(s.handleListEntries))
 	mux.Handle("POST /api/entries", authed(s.handleCreateEntry))
 	mux.Handle("GET /api/entries/suggestions", authed(s.handleGetSuggestions))
+	mux.Handle("POST /api/entries/suggestions/hide", authed(s.handleHideSuggestion))
+	mux.Handle("DELETE /api/entries/suggestions/hide", authed(s.handleUnhideSuggestion))
 	mux.Handle("GET /api/entries/summary", authed(s.handleGetSummary))
 	mux.Handle("GET /api/entries/{id}", authed(s.handleGetEntry))
 	mux.Handle("PUT /api/entries/{id}", authed(s.handleUpdateEntry))

@@ -100,7 +100,7 @@ export async function renderLogView(container, { user, param, navigate }) {
   const loading = el('div', { class: 'card card-muted' }, 'Loading form…');
   container.appendChild(loading);
 
-  let suggestions = { body_areas: [], medications: [], substances: [], moisturizer_notes: [] };
+  let suggestions = { body_areas: [], medications: [], substances: [], moisturizer_notes: [], hidden_triggers: [] };
   let switches = [];
   let existing = null;
   let latestEntry = null;
@@ -271,6 +271,28 @@ export async function renderLogView(container, { user, param, navigate }) {
   };
   renderSkinScore();
 
+  const hiddenTriggers = new Set((suggestions.hidden_triggers || []).map((s) => String(s).toLowerCase()));
+  let onSubstancesChanged = null;
+
+  const makeDismissibleChip = (label, { active = false, onToggle, onDismiss }) =>
+    el('span', { class: 'chip-wrap' },
+      el('button', {
+        type: 'button',
+        class: `chip ${active ? 'active' : ''}`,
+        onclick: onToggle
+      }, label),
+      el('button', {
+        type: 'button',
+        class: 'chip-x',
+        title: `Remove "${label}" from suggestions`,
+        'aria-label': `Remove ${label} from suggestions`,
+        onclick: (e) => {
+          e.stopPropagation();
+          onDismiss();
+        }
+      }, '×')
+    );
+
   const pendingChipFlushers = [];
   const tagsSummary = el('summary', {}, 'Medications & Substances (optional)');
   const updateTagsSummary = () => {
@@ -281,22 +303,47 @@ export async function renderLogView(container, { user, param, navigate }) {
   };
   updateTagsSummary();
 
-  function buildChipPicker(title, set, options, placeholder, countsTowardTags = true) {
+  function buildChipPicker(title, set, options, placeholder, countsTowardTags = true, kind = '') {
     const allOpts = [...new Set([...(options || []), ...set])];
-    const chipWrap = el('div', { class: 'chip-list' });
+    const chipWrap = el('div', { class: kind ? 'chip-list has-dismiss' : 'chip-list' });
     const renderChips = () => {
       clear(chipWrap);
       allOpts.forEach((opt) => {
-        chipWrap.appendChild(el('button', {
-          type: 'button',
-          class: `chip ${set.has(opt) ? 'active' : ''}`,
-          onclick: () => {
-            if (set.has(opt)) set.delete(opt);
-            else set.add(opt);
-            renderChips();
-            if (countsTowardTags) updateTagsSummary();
+        const toggle = () => {
+          if (set.has(opt)) set.delete(opt);
+          else set.add(opt);
+          renderChips();
+          if (countsTowardTags) updateTagsSummary();
+        };
+        if (!kind) {
+          chipWrap.appendChild(el('button', {
+            type: 'button',
+            class: `chip ${set.has(opt) ? 'active' : ''}`,
+            onclick: toggle
+          }, opt));
+          return;
+        }
+        chipWrap.appendChild(makeDismissibleChip(opt, {
+          active: set.has(opt),
+          onToggle: toggle,
+          onDismiss: async () => {
+            try {
+              await api.post('/api/entries/suggestions/hide', { kind, value: opt });
+              const idx = allOpts.findIndex((x) => x.toLowerCase() === opt.toLowerCase());
+              if (idx >= 0) allOpts.splice(idx, 1);
+              set.delete(opt);
+              if (kind === 'substance') {
+                suggestions.substances = (suggestions.substances || []).filter((s) => s.toLowerCase() !== opt.toLowerCase());
+                if (onSubstancesChanged) onSubstancesChanged();
+              }
+              renderChips();
+              if (countsTowardTags) updateTagsSummary();
+              toast(`Removed "${opt}" from suggestions`);
+            } catch (err) {
+              toast(err.message, 'error');
+            }
           }
-        }, opt));
+        }));
       });
     };
     renderChips();
@@ -306,8 +353,18 @@ export async function renderLogView(container, { user, param, navigate }) {
       const parts = addInput.value.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
       if (parts.length === 0) return;
       for (const val of parts) {
-        if (!allOpts.includes(val)) allOpts.push(val);
+        if (!allOpts.some((x) => x.toLowerCase() === val.toLowerCase())) allOpts.push(val);
         set.add(val);
+        if (kind) {
+          api.delJSON('/api/entries/suggestions/hide', { kind, value: val }).catch(() => {});
+          if (kind === 'substance') {
+            if (!suggestions.substances) suggestions.substances = [];
+            if (!suggestions.substances.some((s) => s.toLowerCase() === val.toLowerCase())) {
+              suggestions.substances.push(val);
+            }
+            if (onSubstancesChanged) onSubstancesChanged();
+          }
+        }
       }
       addInput.value = '';
       renderChips();
@@ -345,7 +402,7 @@ export async function renderLogView(container, { user, param, navigate }) {
     ),
     scoreGrid,
     el('hr', { class: 'divider', style: { margin: '6px 0' } }),
-    buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…', false)
+    buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…', false, 'body_area')
   );
 
   const detailScoresSummary = el('summary', {}, 'Itch, Redness & Dryness (optional)');
@@ -430,7 +487,7 @@ export async function renderLogView(container, { user, param, navigate }) {
       renderMoistChips();
     }
   });
-  const moistQuickWrap = el('div', { class: 'chip-list' });
+  const moistQuickWrap = el('div', { class: 'chip-list has-dismiss' });
   const renderMoistChips = () => {
     clear(moistQuickWrap);
     const current = parseMoistList(state.moisturizerNotes);
@@ -452,10 +509,9 @@ export async function renderLogView(container, { user, param, navigate }) {
     options.forEach((name) => {
       const key = name.toLowerCase();
       const isActive = currentLower.has(key);
-      moistQuickWrap.appendChild(el('button', {
-        type: 'button',
-        class: `chip ${isActive ? 'active' : ''}`,
-        onclick: () => {
+      moistQuickWrap.appendChild(makeDismissibleChip(name, {
+        active: isActive,
+        onToggle: () => {
           const list = parseMoistList(state.moisturizerNotes);
           const idx = list.findIndex((item) => item.toLowerCase() === key);
           if (idx >= 0) list.splice(idx, 1);
@@ -463,8 +519,21 @@ export async function renderLogView(container, { user, param, navigate }) {
           state.moisturizerNotes = list.join(', ');
           moistNoteInput.value = state.moisturizerNotes;
           renderMoistChips();
+        },
+        onDismiss: async () => {
+          try {
+            await api.post('/api/entries/suggestions/hide', { kind: 'moisturizer', value: name });
+            suggestions.moisturizer_notes = (suggestions.moisturizer_notes || []).filter((s) => s.toLowerCase() !== key);
+            const list = parseMoistList(state.moisturizerNotes).filter((item) => item.toLowerCase() !== key);
+            state.moisturizerNotes = list.join(', ');
+            moistNoteInput.value = state.moisturizerNotes;
+            renderMoistChips();
+            toast(`Removed "${name}" from suggestions`);
+          } catch (err) {
+            toast(err.message, 'error');
+          }
         }
-      }, name));
+      }));
     });
   };
   renderMoistChips();
@@ -629,15 +698,15 @@ export async function renderLogView(container, { user, param, navigate }) {
   const tagsDetails = el('details', { class: 'card-details', open: isEditing && hasTags },
     tagsSummary,
     el('div', { class: 'details-body stack' },
-      buildChipPicker('Medications / creams', state.medications, suggestions.medications, 'e.g. Hydrocortisone, Zyrtec…'),
+      buildChipPicker('Medications / creams', state.medications, suggestions.medications, 'e.g. Hydrocortisone, Zyrtec…', true, 'medication'),
       el('hr', { class: 'divider' }),
-      buildChipPicker('Substances / exposures', state.substances, suggestions.substances, 'e.g. Alcohol, Coffee, Dairy…')
+      buildChipPicker('Substances / exposures', state.substances, suggestions.substances, 'e.g. Alcohol, Coffee, Dairy…', true, 'substance')
     )
   );
 
   // --- Triggers card (auto-suggests saved & starter triggers and adds inline) ---
   const switchListWrap = el('div', { class: 'stack' });
-  const triggerSuggestWrap = el('div', { class: 'chip-list' });
+  const triggerSuggestWrap = el('div', { class: 'chip-list has-dismiss' });
   const triggerSuggestLabel = el('span', { class: 'card-muted', style: { fontSize: '12px' } }, 'Quick-add suggestions:');
   const triggerSuggestSection = el('div', { class: 'stack', style: { gap: '6px' } }, triggerSuggestLabel, triggerSuggestWrap);
 
@@ -711,7 +780,7 @@ export async function renderLogView(container, { user, param, navigate }) {
     for (const raw of [...(suggestions.substances || []), ...STARTER_TRIGGERS]) {
       const trimmed = String(raw || '').trim();
       const key = trimmed.toLowerCase();
-      if (!trimmed || existingNames.has(key) || seen.has(key)) continue;
+      if (!trimmed || existingNames.has(key) || hiddenTriggers.has(key) || seen.has(key)) continue;
       seen.add(key);
       pool.push(trimmed);
       if (pool.length >= 10) break;
@@ -722,13 +791,24 @@ export async function renderLogView(container, { user, param, navigate }) {
     }
     triggerSuggestSection.hidden = false;
     pool.forEach((name) => {
-      triggerSuggestWrap.appendChild(el('button', {
-        type: 'button',
-        class: 'chip',
-        onclick: () => quickAddTrigger(name)
-      }, `+ ${name}`));
+      const key = name.toLowerCase();
+      triggerSuggestWrap.appendChild(makeDismissibleChip(`+ ${name}`, {
+        active: false,
+        onToggle: () => quickAddTrigger(name),
+        onDismiss: async () => {
+          try {
+            await api.post('/api/entries/suggestions/hide', { kind: 'trigger', value: name });
+            hiddenTriggers.add(key);
+            renderTriggerSuggestions();
+            toast(`Hid "${name}" from trigger suggestions`);
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        }
+      }));
     });
   };
+  onSubstancesChanged = renderTriggerSuggestions;
 
   renderSwitches();
   renderTriggerSuggestions();

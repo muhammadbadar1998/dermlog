@@ -277,6 +277,34 @@ func TestEntriesSwitchesScanBulkTagAndExport(t *testing.T) {
 	if gotM != "CeraVe|Vaseline|Aquaphor" {
 		t.Fatalf("expected split moisturizer suggestions CeraVe|Vaseline|Aquaphor, got %q", gotM)
 	}
+
+	// Hide and unhide suggestions
+	if err := st.HideSuggestion(ctx, user.ID, "moisturizer", "Vaseline"); err != nil {
+		t.Fatalf("hide moisturizer: %v", err)
+	}
+	if err := st.HideSuggestion(ctx, user.ID, "trigger", "Dairy"); err != nil {
+		t.Fatalf("hide trigger: %v", err)
+	}
+	sug2, err := st.GetSuggestions(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get suggestions after hide: %v", err)
+	}
+	if got := strings.Join(sug2.MoisturizerNotes, "|"); got != "CeraVe|Aquaphor" {
+		t.Fatalf("expected Vaseline hidden, got %q", got)
+	}
+	if got := strings.Join(sug2.HiddenTriggers, "|"); got != "dairy" {
+		t.Fatalf("expected dairy in hidden_triggers, got %q", got)
+	}
+	if err := st.UnhideSuggestion(ctx, user.ID, "moisturizer", "vaseline"); err != nil {
+		t.Fatalf("unhide moisturizer: %v", err)
+	}
+	sug3, err := st.GetSuggestions(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get suggestions after unhide: %v", err)
+	}
+	if got := strings.Join(sug3.MoisturizerNotes, "|"); got != "CeraVe|Vaseline|Aquaphor" {
+		t.Fatalf("expected Vaseline restored, got %q", got)
+	}
 	if sum.AvgMoisturizerPerDay == nil || *sum.AvgMoisturizerPerDay != 3 {
 		t.Fatalf("expected 3 avg moisturizer/day, got %v", sum.AvgMoisturizerPerDay)
 	}
