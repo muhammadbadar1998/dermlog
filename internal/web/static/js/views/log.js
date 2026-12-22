@@ -144,7 +144,7 @@ export async function renderLogView(container, { user, param, navigate }) {
 
   // Quick 1-tap baseline shortcuts when creating a new entry
   if (!isEditing) {
-    const quickBar = el('div', { class: 'card row-between', style: { padding: '12px 14px' } },
+    const quickBar = el('div', { class: 'card row-between quick-fill-bar', style: { padding: '12px 14px' } },
       el('span', { class: 'card-muted', style: { fontSize: '12.5px', fontWeight: '600' } }, 'Quick fill:'),
       el('div', { class: 'row' },
         el('button', {
@@ -180,9 +180,11 @@ export async function renderLogView(container, { user, param, navigate }) {
             state.medications = new Set(latestEntry.medications || []);
             state.substances = new Set(latestEntry.substances || []);
             state.switches = { ...(latestEntry.switches || {}) };
-            moistCountEl.textContent = String(state.moisturizerCount);
+            moistCountInput.value = state.moisturizerCount > 0 ? String(state.moisturizerCount) : '';
             moistNoteInput.value = state.moisturizerNotes;
+            renderMoistChips();
             renderSwitches();
+            updateTagsSummary();
             toast('Copied routine from last log — review and save');
           }
         }, 'Copy Last Routine') : null
@@ -203,7 +205,11 @@ export async function renderLogView(container, { user, param, navigate }) {
   const notesArea = el('textarea', {
     class: 'textarea textarea-hero',
     placeholder: 'How did your skin feel today? What did you put on it, eat, drink, take, or notice?',
-    oninput: () => { state.notes = notesArea.value; }
+    oninput: () => {
+      state.notes = notesArea.value;
+      notesArea.style.height = 'auto';
+      notesArea.style.height = `${Math.min(notesArea.scrollHeight, 320)}px`;
+    }
   });
   notesArea.value = state.notes;
 
@@ -278,6 +284,7 @@ export async function renderLogView(container, { user, param, navigate }) {
       oninput: () => {
         state[key] = Number(range.value);
         valSpan.textContent = String(state[key]);
+        updateDetailScoresSummary();
       }
     });
     const clearBtn = el('button', {
@@ -288,6 +295,7 @@ export async function renderLogView(container, { user, param, navigate }) {
         state[key] = null;
         range.value = '0';
         valSpan.textContent = '—';
+        updateDetailScoresSummary();
       }
     }, '×');
     return el('div', { class: 'row', style: { flexWrap: 'nowrap' } },
@@ -300,10 +308,20 @@ export async function renderLogView(container, { user, param, navigate }) {
     );
   };
 
+  const detailScoresSummary = el('summary', {}, 'Itch, Redness & Dryness (optional)');
+  const updateDetailScoresSummary = () => {
+    const count = [state.itchScore, state.rednessScore, state.drynessScore].filter((v) => v !== null && v !== undefined).length;
+    detailScoresSummary.textContent = count > 0
+      ? `Itch, Redness & Dryness · ${count} set`
+      : 'Itch, Redness & Dryness (optional)';
+  };
+  updateDetailScoresSummary();
+
   const hasDetailScores = state.itchScore !== null || state.rednessScore !== null || state.drynessScore !== null;
   const detailScoresDetails = el('details', { class: 'card-details', open: isEditing && hasDetailScores },
-    el('summary', {}, 'Itch, Redness & Dryness (optional)'),
+    detailScoresSummary,
     el('div', { class: 'details-body stack' },
+      el('div', { class: 'card-muted', style: { fontSize: '12px' } }, '0 = none · 10 = severe'),
       makeSlider('Itch', 'itchScore'),
       makeSlider('Redness', 'rednessScore'),
       makeSlider('Dryness', 'drynessScore')
@@ -311,23 +329,68 @@ export async function renderLogView(container, { user, param, navigate }) {
   );
 
   // --- Moisturizing & Sleep & Mood card ---
-  const moistCountEl = el('span', { class: 'stepper-count' }, String(state.moisturizerCount));
+  const moistCountInput = el('input', {
+    type: 'text',
+    inputmode: 'numeric',
+    pattern: '[0-9]*',
+    class: 'input',
+    placeholder: 'e.g. 2',
+    value: state.moisturizerCount > 0 ? String(state.moisturizerCount) : '',
+    oninput: () => {
+      const digits = moistCountInput.value.replace(/[^0-9]/g, '').slice(0, 2);
+      if (moistCountInput.value !== digits) moistCountInput.value = digits;
+      state.moisturizerCount = digits === '' ? 0 : Number(digits);
+    }
+  });
+
+  const parseMoistList = (str) => String(str || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean);
   const moistNoteInput = el('input', {
     type: 'text', class: 'input',
     placeholder: 'Cream/ointment used (e.g. CeraVe, Vaseline)',
     value: state.moisturizerNotes,
-    oninput: () => { state.moisturizerNotes = moistNoteInput.value; }
+    oninput: () => {
+      state.moisturizerNotes = moistNoteInput.value;
+      renderMoistChips();
+    }
   });
   const moistQuickWrap = el('div', { class: 'chip-list' });
-  (suggestions.moisturizer_notes || []).slice(0, 6).forEach((note) => {
-    moistQuickWrap.appendChild(el('button', {
-      type: 'button', class: 'chip',
-      onclick: () => {
-        state.moisturizerNotes = note;
-        moistNoteInput.value = note;
-      }
-    }, note));
-  });
+  const renderMoistChips = () => {
+    clear(moistQuickWrap);
+    const current = parseMoistList(state.moisturizerNotes);
+    const currentLower = new Set(current.map((s) => s.toLowerCase()));
+    const options = [];
+    const seen = new Set();
+    for (const raw of [...(suggestions.moisturizer_notes || []).slice(0, 12), ...current]) {
+      const trimmed = String(raw || '').trim();
+      const key = trimmed.toLowerCase();
+      if (!trimmed || seen.has(key)) continue;
+      seen.add(key);
+      options.push(trimmed);
+    }
+    if (options.length === 0) {
+      moistQuickWrap.hidden = true;
+      return;
+    }
+    moistQuickWrap.hidden = false;
+    options.forEach((name) => {
+      const key = name.toLowerCase();
+      const isActive = currentLower.has(key);
+      moistQuickWrap.appendChild(el('button', {
+        type: 'button',
+        class: `chip ${isActive ? 'active' : ''}`,
+        onclick: () => {
+          const list = parseMoistList(state.moisturizerNotes);
+          const idx = list.findIndex((item) => item.toLowerCase() === key);
+          if (idx >= 0) list.splice(idx, 1);
+          else list.push(name);
+          state.moisturizerNotes = list.join(', ');
+          moistNoteInput.value = state.moisturizerNotes;
+          renderMoistChips();
+        }
+      }, name));
+    });
+  };
+  renderMoistChips();
 
   const sleepInput = el('input', {
     type: 'number', class: 'input', min: '0', max: '24', step: '0.5',
@@ -453,30 +516,14 @@ export async function renderLogView(container, { user, param, navigate }) {
     el('div', { class: 'grid-2' },
       el('div', { class: 'field' },
         el('label', {}, 'Times moisturized'),
-        el('div', { class: 'stepper' },
-          el('button', {
-            type: 'button', 'aria-label': 'Decrease moisturizer count',
-            onclick: () => {
-              state.moisturizerCount = Math.max(0, state.moisturizerCount - 1);
-              moistCountEl.textContent = String(state.moisturizerCount);
-            }
-          }, '−'),
-          moistCountEl,
-          el('button', {
-            type: 'button', 'aria-label': 'Increase moisturizer count',
-            onclick: () => {
-              state.moisturizerCount++;
-              moistCountEl.textContent = String(state.moisturizerCount);
-            }
-          }, '+')
-        )
+        moistCountInput
       ),
       el('div', { class: 'field' },
         el('label', {}, 'Moisturizer notes (optional)'),
-        moistNoteInput
+        moistNoteInput,
+        moistQuickWrap
       )
     ),
-    (suggestions.moisturizer_notes || []).length > 0 ? moistQuickWrap : null,
     el('div', { class: 'field' }, el('label', {}, 'How are you feeling? (optional)'), moodWrap)
   );
 
@@ -501,6 +548,15 @@ export async function renderLogView(container, { user, param, navigate }) {
   );
 
   // --- Chip picker builder for Body Areas / Medications / Substances ---
+  const tagsSummary = el('summary', {}, 'Medications, Substances & Body Areas (optional)');
+  const updateTagsSummary = () => {
+    const count = state.bodyAreas.size + state.medications.size + state.substances.size;
+    tagsSummary.textContent = count > 0
+      ? `Medications, Substances & Body Areas · ${count} selected`
+      : 'Medications, Substances & Body Areas (optional)';
+  };
+  updateTagsSummary();
+
   function buildChipPicker(title, set, options, placeholder) {
     const allOpts = [...new Set([...(options || []), ...set])];
     const chipWrap = el('div', { class: 'chip-list' });
@@ -514,6 +570,7 @@ export async function renderLogView(container, { user, param, navigate }) {
             if (set.has(opt)) set.delete(opt);
             else set.add(opt);
             renderChips();
+            updateTagsSummary();
           }
         }, opt));
       });
@@ -528,6 +585,7 @@ export async function renderLogView(container, { user, param, navigate }) {
       set.add(val);
       addInput.value = '';
       renderChips();
+      updateTagsSummary();
     };
     addInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -548,7 +606,7 @@ export async function renderLogView(container, { user, param, navigate }) {
 
   const hasTags = state.bodyAreas.size > 0 || state.medications.size > 0 || state.substances.size > 0;
   const tagsDetails = el('details', { class: 'card-details', open: isEditing && hasTags },
-    el('summary', {}, 'Medications, Substances & Body Areas (optional)'),
+    tagsSummary,
     el('div', { class: 'details-body stack' },
       buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…'),
       el('hr', { class: 'divider' }),
@@ -655,6 +713,13 @@ export async function renderLogView(container, { user, param, navigate }) {
   );
 
   // --- Photos card ---
+  const photosSummary = el('summary', {}, 'Photos (optional)');
+  const updatePhotosSummary = () => {
+    const total = state.existingPhotos.length + state.pendingFiles.length;
+    photosSummary.textContent = total > 0
+      ? `Photos · ${total} attached`
+      : 'Photos (optional)';
+  };
   const photoGrid = el('div', { class: 'photo-grid' });
   const renderPhotos = () => {
     clear(photoGrid);
@@ -689,6 +754,7 @@ export async function renderLogView(container, { user, param, navigate }) {
         }, '×')
       ));
     });
+    updatePhotosSummary();
   };
   renderPhotos();
 
@@ -715,7 +781,7 @@ export async function renderLogView(container, { user, param, navigate }) {
   );
 
   const photosDetails = el('details', { class: 'card-details', open: isEditing && state.existingPhotos.length > 0 },
-    el('summary', {}, 'Photos (optional)'),
+    photosSummary,
     el('div', { class: 'details-body stack' },
       el('div', { class: 'row' },
         photoAreaSel,

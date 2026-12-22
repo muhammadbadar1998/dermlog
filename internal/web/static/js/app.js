@@ -91,6 +91,7 @@ async function render() {
   }
 
   clear(appRoot);
+  window.scrollTo({ top: 0, behavior: 'instant' });
   const mainArea = el('main', { class: 'main-area' });
 
   const sidebar = el('aside', { class: 'sidebar' },

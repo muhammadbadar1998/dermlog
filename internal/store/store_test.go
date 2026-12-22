@@ -260,6 +260,23 @@ func TestEntriesSwitchesScanBulkTagAndExport(t *testing.T) {
 	if err != nil || sum.TotalEntries != 2 || sum.LoggedDays != 1 {
 		t.Fatalf("unexpected period summary: %+v err=%v", sum, err)
 	}
+
+	// Moisturizer note splitting in suggestions
+	if _, err := st.CreateEntry(ctx, user.ID, store.EntryInput{
+		LoggedAt:         "2026-12-02T12:00:00Z",
+		LocalDate:        "2026-12-02",
+		MoisturizerNotes: "CeraVe, Vaseline; Aquaphor",
+	}); err != nil {
+		t.Fatalf("create moisturizer entry: %v", err)
+	}
+	sug, err := st.GetSuggestions(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get suggestions: %v", err)
+	}
+	gotM := strings.Join(sug.MoisturizerNotes, "|")
+	if gotM != "CeraVe|Vaseline|Aquaphor" {
+		t.Fatalf("expected split moisturizer suggestions CeraVe|Vaseline|Aquaphor, got %q", gotM)
+	}
 	if sum.AvgMoisturizerPerDay == nil || *sum.AvgMoisturizerPerDay != 3 {
 		t.Fatalf("expected 3 avg moisturizer/day, got %v", sum.AvgMoisturizerPerDay)
 	}

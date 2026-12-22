@@ -63,6 +63,10 @@ button, input, textarea, select {
   font: inherit;
   color: inherit;
 }
+button, a, .chip, .dot-btn, .score-btn, .seg button, .sw-pill, summary {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
 
 a { color: var(--primary); }
 
@@ -92,13 +96,16 @@ a { color: var(--primary); }
   right: 0;
   bottom: 0;
   height: calc(var(--nav-h) + env(safe-area-inset-bottom));
-  padding-bottom: env(safe-area-inset-bottom);
-  background: var(--surface);
+  padding: 4px 6px env(safe-area-inset-bottom);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
   display: grid;
   grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
   z-index: 40;
-  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.06);
 }
 
 .nav-item {
@@ -120,6 +127,12 @@ a { color: var(--primary); }
 
 .nav-item svg { width: 22px; height: 22px; }
 .nav-item.active { color: var(--primary); }
+.bottom-nav .nav-item {
+  border-radius: 12px;
+}
+.bottom-nav .nav-item.active {
+  background: var(--primary-soft);
+}
 
 /* Desktop sidebar */
 .sidebar { display: none; }
@@ -908,8 +921,10 @@ details.card-details > .details-body {
   z-index: 20;
   display: flex;
   gap: 8px;
-  padding: 10px;
-  background: var(--surface);
+  padding: 8px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow-lg);
@@ -921,7 +936,7 @@ details.card-details > .details-body {
 /* Toasts */
 .toast-container {
   position: fixed;
-  top: 16px;
+  top: calc(16px + env(safe-area-inset-top));
   right: 16px;
   z-index: 100;
   display: flex;
@@ -1112,17 +1127,27 @@ details.card-details > .details-body {
 /* Mobile auto-sizing & prevent iOS Safari zoom on input focus */
 @media (max-width: 767px) {
   .main-area {
-    padding: 12px 12px calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px);
+    padding: calc(12px + env(safe-area-inset-top)) 12px calc(var(--nav-h) + env(safe-area-inset-bottom) + 44px);
   }
   .card { padding: 14px; }
-  details.card-details > summary { padding: 12px 14px; }
+  details.card-details > summary { padding: 13px 14px; }
   details.card-details > .details-body { padding: 12px 14px 14px; }
   .page-title { font-size: 21px; }
   .stat-value { font-size: 19px; }
   .input, .textarea, .select { font-size: 16px; }
+  .textarea-hero { min-height: 88px; }
+  .chip { min-height: 36px; padding: 6px 12px; }
+  .dot-btn { width: 40px; height: 40px; }
+  .quick-fill-bar .row { width: 100%; }
+  .quick-fill-bar .row .btn { flex: 1; }
   .switch-row, .rank-item { flex-wrap: wrap; }
   .bar-row { grid-template-columns: 74px 1fr 1fr; gap: 6px; }
   .slider-row { grid-template-columns: 68px 1fr 32px; gap: 8px; }
+  .slider-row input[type="range"] { height: 32px; }
+  .slider-row input[type="range"]::-webkit-slider-thumb { width: 22px; height: 22px; }
+  .slider-row input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; }
+  .toast-container { left: 16px; right: 16px; max-width: none; align-items: center; }
+  .toast { width: 100%; text-align: center; }
   .report-table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .code-copy-box { flex-wrap: wrap; }
 }

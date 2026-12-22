@@ -12,8 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,18 +126,26 @@ func DecryptTokens(sessionSecret []byte, userID, ciphertext string) (*oauth2.Tok
 	return &tok, nil
 }
 
-// FetchDaySummary fetches sleep, resting heart rate, HRV, and menstrual period status for localDate (YYYY-MM-DD).
+// FetchDaySummary fetches sleep, daily resting heart rate, HRV, and menstrual period status for localDate (YYYY-MM-DD).
 // Individual scope/endpoint errors (403/404) are recorded in Warnings so partial data still returns.
 // A 401 from any endpoint returns ErrTokenExpired.
 func (c *Client) FetchDaySummary(ctx context.Context, accessToken, localDate string) (*DaySummary, error) {
 	localDate = strings.TrimSpace(localDate)
-	if _, err := time.Parse("2006-01-02", localDate); err != nil {
-		localDate = time.Now().UTC().Format("2006-01-02")
+	target, err := time.Parse("2006-01-02", localDate)
+	if err != nil {
+		target = time.Now().UTC().Truncate(24 * time.Hour)
+		localDate = target.Format("2006-01-02")
 	}
+	dayMinus1 := target.AddDate(0, 0, -1).Format("2006-01-02")
+	dayMinus2 := target.AddDate(0, 0, -2).Format("2006-01-02")
+	dayPlus1 := target.AddDate(0, 0, 1).Format("2006-01-02")
+	dayMinus14 := target.AddDate(0, 0, -14).Format("2006-01-02")
+
 	summary := &DaySummary{Date: localDate}
 
 	// 1. Sleep
-	sleepPoints, err := c.listDataPoints(ctx, accessToken, "sleep", 20)
+	sleepFilter := fmt.Sprintf(`sleep.interval.start_time >= "%sT00:00:00Z" AND sleep.interval.start_time <= "%sT23:59:59Z"`, dayMinus2, dayPlus1)
+	sleepPoints, _, err := c.listWithFilterFallback(ctx, accessToken, "sleep", 20, sleepFilter)
 	if errors.Is(err, ErrTokenExpired) {
 		return nil, ErrTokenExpired
 	}
@@ -146,37 +157,68 @@ func (c *Client) FetchDaySummary(ctx context.Context, accessToken, localDate str
 		summary.SleepQuality = qual
 	}
 
-	// 2. Resting Heart Rate
-	rhrPoints, err := c.listDataPoints(ctx, accessToken, "resting-heart-rate", 10)
+	// 2. Daily Resting Heart Rate (Google Health v4 uses daily-resting-heart-rate)
+	rhrFilter := fmt.Sprintf(`daily_resting_heart_rate.date >= "%s" AND daily_resting_heart_rate.date <= "%s"`, dayMinus2, localDate)
+	rhrKeys := []string{"beatsPerMinute", "restingHeartRateBeatsPerMinute", "bpm", "restingHeartRate", "value"}
+	rhrPoints, _, err := c.listWithFilterFallback(ctx, accessToken, "daily-resting-heart-rate", 10, rhrFilter)
 	if errors.Is(err, ErrTokenExpired) {
 		return nil, ErrTokenExpired
 	}
 	if err != nil {
 		summary.Warnings = append(summary.Warnings, "Resting HR unavailable: "+err.Error())
-	} else if v, ok := extractNumericForDate(rhrPoints, localDate, []string{"beatsPerMinute", "bpm", "restingHeartRate", "value"}); ok && v >= 25 && v <= 240 {
+	} else if v, ok := extractNumericForDate(rhrPoints, localDate, rhrKeys); ok && v >= 25 && v <= 240 {
 		r := int(math.Round(v))
 		summary.RestingHR = &r
 	}
 
-	// 3. HRV
-	hrvPoints, err := c.listDataPoints(ctx, accessToken, "heart-rate-variability", 10)
+	// 3. Daily HRV (with intraday heart-rate-variability fallback)
+	hrvFilter := fmt.Sprintf(`daily_heart_rate_variability.date >= "%s" AND daily_heart_rate_variability.date <= "%s"`, dayMinus2, localDate)
+	hrvKeys := []string{
+		"averageHeartRateVariabilityMilliseconds",
+		"deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds",
+		"dailyRmssd", "rmssd", "milliseconds", "hrvMs", "value",
+	}
+	hrvPoints, _, err := c.listWithFilterFallback(ctx, accessToken, "daily-heart-rate-variability", 10, hrvFilter)
 	if errors.Is(err, ErrTokenExpired) {
 		return nil, ErrTokenExpired
 	}
-	if err != nil {
-		summary.Warnings = append(summary.Warnings, "HRV unavailable: "+err.Error())
-	} else if v, ok := extractNumericForDate(hrvPoints, localDate, []string{"dailyRmssd", "rmssd", "milliseconds", "hrvMs", "value"}); ok && v >= 0 && v <= 500 {
-		rounded := math.Round(v*10) / 10
-		summary.HRVMs = &rounded
+	var hrvFound bool
+	if err == nil {
+		if v, ok := extractNumericForDate(hrvPoints, localDate, hrvKeys); ok && v >= 0 && v <= 500 {
+			rounded := math.Round(v*10) / 10
+			summary.HRVMs = &rounded
+			hrvFound = true
+		}
+	}
+	if !hrvFound {
+		intradayFilter := fmt.Sprintf(`heart_rate_variability.sample_time.physical_time >= "%sT00:00:00Z"`, dayMinus1)
+		intradayPoints, _, iErr := c.listWithFilterFallback(ctx, accessToken, "heart-rate-variability", 20, intradayFilter)
+		if errors.Is(iErr, ErrTokenExpired) {
+			return nil, ErrTokenExpired
+		}
+		if iErr == nil {
+			if v, ok := extractNumericForDate(intradayPoints, localDate, hrvKeys); ok && v >= 0 && v <= 500 {
+				rounded := math.Round(v*10) / 10
+				summary.HRVMs = &rounded
+				hrvFound = true
+			}
+		} else if err != nil {
+			summary.Warnings = append(summary.Warnings, "HRV unavailable: "+err.Error())
+		}
 	}
 
-	// 4. Menstrual period
-	periodPoints, err := c.listDataPoints(ctx, accessToken, "menstrual-period", 10)
-	if errors.Is(err, ErrTokenExpired) {
+	// 4. Menstrual period (best-effort; Google Health v4 may expose menstrual-period as write-only / unsupported for reads)
+	periodFilter := fmt.Sprintf(`menstrual_period.interval.start_time >= "%sT00:00:00Z"`, dayMinus14)
+	periodPoints, pStatus, pErr := c.listWithFilterFallback(ctx, accessToken, "menstrual-period", 10, periodFilter)
+	if errors.Is(pErr, ErrTokenExpired) {
 		return nil, ErrTokenExpired
 	}
-	if err != nil {
-		summary.Warnings = append(summary.Warnings, "Cycle data unavailable: "+err.Error())
+	if pErr != nil {
+		if pStatus == http.StatusBadRequest || pStatus == http.StatusForbidden || pStatus == http.StatusNotFound {
+			slog.Info("google health menstrual-period read unavailable", "status", pStatus, "err", pErr)
+		} else {
+			summary.Warnings = append(summary.Warnings, "Cycle data unavailable: "+pErr.Error())
+		}
 	} else if isPeriodActive(periodPoints, localDate) {
 		summary.OnPeriod = true
 		summary.CyclePhase = "Period"
@@ -185,33 +227,66 @@ func (c *Client) FetchDaySummary(ctx context.Context, accessToken, localDate str
 	return summary, nil
 }
 
-func (c *Client) listDataPoints(ctx context.Context, accessToken, dataType string, pageSize int) ([]map[string]any, error) {
+func (c *Client) listWithFilterFallback(ctx context.Context, accessToken, dataType string, pageSize int, filter string) ([]map[string]any, int, error) {
+	pts, status, err := c.listDataPoints(ctx, accessToken, dataType, pageSize, filter)
+	if err != nil && filter != "" && status == http.StatusBadRequest {
+		return c.listDataPoints(ctx, accessToken, dataType, pageSize, "")
+	}
+	return pts, status, err
+}
+
+func (c *Client) listDataPoints(ctx context.Context, accessToken, dataType string, pageSize int, filter string) ([]map[string]any, int, error) {
 	u := fmt.Sprintf("%s/users/me/dataTypes/%s/dataPoints?pageSize=%d", c.baseURL, dataType, pageSize)
+	if filter != "" {
+		u += "&filter=" + url.QueryEscape(filter)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, ErrTokenExpired
+		return nil, resp.StatusCode, ErrTokenExpired
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		detail := parseGoogleErrorMessage(body)
+		slog.Info("google health api non-200", "data_type", dataType, "status", resp.StatusCode, "detail", detail)
+		if detail != "" {
+			return nil, resp.StatusCode, fmt.Errorf("HTTP %d (%s)", resp.StatusCode, detail)
+		}
+		return nil, resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
 	var raw struct {
 		DataPoints []map[string]any `json:"dataPoints"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, err
+		return nil, resp.StatusCode, err
 	}
-	return raw.DataPoints, nil
+	return raw.DataPoints, resp.StatusCode, nil
+}
+
+func parseGoogleErrorMessage(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err == nil && strings.TrimSpace(parsed.Error.Message) != "" {
+		msg := strings.TrimSpace(parsed.Error.Message)
+		if len(msg) > 120 {
+			msg = msg[:120] + "…"
+		}
+		return msg
+	}
+	return ""
 }
 
 func extractSleepForDate(points []map[string]any, localDate string) (*float64, *int) {
@@ -284,29 +359,65 @@ func sleepQualityScore(hours, asleepMin, awakeMin float64) int {
 func extractNumericForDate(points []map[string]any, localDate string, keys []string) (float64, bool) {
 	target, _ := time.Parse("2006-01-02", localDate)
 	var fallback float64
+	var fallbackDate time.Time
 	hasFallback := false
 
 	for _, dp := range points {
-		ts := findTimestamp(dp)
-		dpDate := datePrefix(ts)
 		val, ok := findFloatDeep(dp, keys)
 		if !ok {
 			continue
 		}
-		if dpDate == localDate {
+		dpDateStr := extractPointDate(dp)
+		if dpDateStr == localDate {
 			return val, true
 		}
-		if !hasFallback && ts != "" {
-			if parsed, err := time.Parse(time.RFC3339, ts); err == nil {
-				diff := math.Abs(parsed.Sub(target.Add(12 * time.Hour)).Hours())
-				if diff <= 36 {
+		if dpDateStr != "" {
+			if parsed, err := time.Parse("2006-01-02", dpDateStr); err == nil {
+				daysDiff := target.Sub(parsed).Hours() / 24
+				if daysDiff >= 0 && daysDiff <= 2 && (!hasFallback || parsed.After(fallbackDate)) {
 					fallback = val
+					fallbackDate = parsed
 					hasFallback = true
 				}
 			}
 		}
 	}
 	return fallback, hasFallback
+}
+
+func extractPointDate(m map[string]any) string {
+	// Check explicit "date" field first (either string "YYYY-MM-DD" or google.type.Date object).
+	if raw, ok := m["date"]; ok {
+		if s, ok := raw.(string); ok {
+			if p := datePrefix(strings.TrimSpace(s)); len(p) == 10 {
+				return p
+			}
+		}
+		if obj, ok := raw.(map[string]any); ok {
+			if y, ok1 := parseJSONNumber(obj["year"]); ok1 {
+				if mo, ok2 := parseJSONNumber(obj["month"]); ok2 {
+					if d, ok3 := parseJSONNumber(obj["day"]); ok3 {
+						return fmt.Sprintf("%04d-%02d-%02d", int(y), int(mo), int(d))
+					}
+				}
+			}
+		}
+	}
+	for _, k := range []string{"endTime", "startTime", "sampleTime", "physicalTime", "timestamp", "time"} {
+		if s := strAt(m, k); s != "" {
+			if p := datePrefix(s); len(p) == 10 && strings.Contains(p, "-") {
+				return p
+			}
+		}
+	}
+	for _, v := range m {
+		if sub, ok := v.(map[string]any); ok {
+			if s := extractPointDate(sub); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 func isPeriodActive(points []map[string]any, localDate string) bool {
@@ -356,22 +467,6 @@ func isPeriodActive(points []map[string]any, localDate string) bool {
 	return false
 }
 
-func findTimestamp(m map[string]any) string {
-	for _, k := range []string{"endTime", "startTime", "sampleTime", "timestamp", "time"} {
-		if s := strAt(m, k); s != "" {
-			return s
-		}
-	}
-	for _, v := range m {
-		if sub, ok := v.(map[string]any); ok {
-			if s := findTimestamp(sub); s != "" {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
 func findFloatDeep(m map[string]any, keys []string) (float64, bool) {
 	if v, ok := firstFloat(m, keys...); ok {
 		return v, true
@@ -392,9 +487,25 @@ func firstFloat(m map[string]any, keys ...string) (float64, bool) {
 	}
 	for _, k := range keys {
 		if raw, ok := m[k]; ok {
-			if f, ok := raw.(float64); ok {
+			if f, ok := parseJSONNumber(raw); ok {
 				return f, true
 			}
+		}
+	}
+	return 0, false
+}
+
+func parseJSONNumber(raw any) (float64, bool) {
+	switch v := raw.(type) {
+	case float64:
+		return v, true
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return 0, false
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, true
 		}
 	}
 	return 0, false

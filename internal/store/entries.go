@@ -691,7 +691,11 @@ func (s *Store) GetSuggestions(ctx context.Context, userID string) (*Suggestions
 		subs = append(subs, decodeStringSlice(subsJ)...)
 		areas = append(areas, decodeStringSlice(areasJ)...)
 		if strings.TrimSpace(mNote) != "" {
-			mNotes = append(mNotes, strings.TrimSpace(mNote))
+			for _, part := range strings.FieldsFunc(mNote, func(r rune) bool { return r == ',' || r == ';' }) {
+				if p := strings.TrimSpace(part); p != "" {
+					mNotes = append(mNotes, p)
+				}
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

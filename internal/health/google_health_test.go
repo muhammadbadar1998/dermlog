@@ -52,13 +52,13 @@ func TestFetchDaySummaryAndPartialScope(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case strings.Contains(r.URL.Path, "/sleep/"):
+		case strings.Contains(r.URL.Path, "/dataTypes/sleep/dataPoints"):
 			_, _ = w.Write([]byte(`{"dataPoints":[{"sleep":{"interval":{"startTime":"2026-12-21T23:00:00Z","endTime":"2026-12-22T07:00:00Z"},"summary":{"minutesAsleep":445,"minutesAwake":35}}}]}`))
-		case strings.Contains(r.URL.Path, "/resting-heart-rate/"):
-			_, _ = w.Write([]byte(`{"dataPoints":[{"sampleTime":"2026-12-22T07:00:00Z","restingHeartRate":{"beatsPerMinute":58}}]}`))
-		case strings.Contains(r.URL.Path, "/heart-rate-variability/"):
-			_, _ = w.Write([]byte(`{"dataPoints":[{"sampleTime":"2026-12-22T07:00:00Z","heartRateVariability":{"dailyRmssd":62.44}}]}`))
-		case strings.Contains(r.URL.Path, "/menstrual-period/"):
+		case strings.Contains(r.URL.Path, "/dataTypes/daily-resting-heart-rate/dataPoints"):
+			_, _ = w.Write([]byte(`{"dataPoints":[{"dailyRestingHeartRate":{"date":{"year":2026,"month":12,"day":22},"beatsPerMinute":"58"}}]}`))
+		case strings.Contains(r.URL.Path, "/dataTypes/daily-heart-rate-variability/dataPoints"):
+			_, _ = w.Write([]byte(`{"dataPoints":[{"dailyHeartRateVariability":{"date":{"year":2026,"month":12,"day":22},"averageHeartRateVariabilityMilliseconds":62.44}}]}`))
+		case strings.Contains(r.URL.Path, "/dataTypes/menstrual-period/dataPoints"):
 			_, _ = w.Write([]byte(`{"dataPoints":[{"menstrualPeriod":{"interval":{"startTime":"2026-12-20T00:00:00Z","endTime":"2026-12-24T23:59:59Z"}}}]}`))
 		default:
 			http.NotFound(w, r)
@@ -86,12 +86,21 @@ func TestFetchDaySummaryAndPartialScope(t *testing.T) {
 	if !sum.OnPeriod || sum.CyclePhase != "Period" {
 		t.Fatalf("expected OnPeriod=true CyclePhase=Period, got %+v", sum)
 	}
+	if len(sum.Warnings) != 0 {
+		t.Fatalf("expected no warnings, got %+v", sum.Warnings)
+	}
 
-	// Partial 403 should still return sleep cleanly with a warning.
+	// Partial 403 + menstrual-period 400 should still return sleep cleanly,
+	// with warnings for RHR & HRV only (no noisy warning for menstrual-period 400).
 	partialSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/sleep/") {
+		if strings.Contains(r.URL.Path, "/dataTypes/sleep/dataPoints") {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"dataPoints":[{"sleep":{"interval":{"startTime":"2026-12-22T00:00:00Z","endTime":"2026-12-22T06:00:00Z"}}}]}`))
+			return
+		}
+		if strings.Contains(r.URL.Path, "/dataTypes/menstrual-period/dataPoints") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Data type not readable"}}`))
 			return
 		}
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -106,8 +115,8 @@ func TestFetchDaySummaryAndPartialScope(t *testing.T) {
 	if psum.SleepHours == nil || *psum.SleepHours != 6 {
 		t.Fatalf("expected 6h sleep fallback, got %+v", psum.SleepHours)
 	}
-	if len(psum.Warnings) != 3 {
-		t.Fatalf("expected 3 warnings for forbidden scopes, got %+v", psum.Warnings)
+	if len(psum.Warnings) != 2 {
+		t.Fatalf("expected 2 warnings (RHR & HRV only, not menstrual-period 400), got %+v", psum.Warnings)
 	}
 
 	// 401 should return ErrTokenExpired.
