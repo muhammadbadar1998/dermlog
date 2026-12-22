@@ -1,0 +1,4 @@
+{$DERMLOG_DOMAIN} {
+	encode gzip
+	reverse_proxy dermlog:8080
+}

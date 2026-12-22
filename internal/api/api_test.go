@@ -1,0 +1,309 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"dermlog/internal/api"
+	"dermlog/internal/auth"
+	"dermlog/internal/config"
+	"dermlog/internal/db"
+	"dermlog/internal/photos"
+	"dermlog/internal/store"
+	"dermlog/internal/web"
+)
+
+func newTestServer(t *testing.T) (*httptest.Server, *http.Client) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := &config.Config{
+		Port:           0,
+		DataDir:        dir,
+		UploadsDir:     filepath.Join(dir, "uploads"),
+		DBPath:         filepath.Join(dir, "api.db"),
+		BaseURL:        "http://localhost:8080",
+		CookieSecure:   false,
+		SessionSecret:  bytes.Repeat([]byte("a"), 32),
+		AdminEmails:    map[string]bool{"admin@localhost.test": true},
+		FirstAdminEmail: "admin@localhost.test",
+		DevAuthEnabled: true,
+	}
+
+	database, err := db.Open(cfg.DBPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+
+	st := store.New(database.SQL)
+	ps, err := photos.NewStorage(cfg.UploadsDir)
+	if err != nil {
+		t.Fatalf("photo storage: %v", err)
+	}
+	webFS, err := web.Assets("")
+	if err != nil {
+		t.Fatalf("web assets: %v", err)
+	}
+
+	handler := api.NewServer(cfg, database, st, ps, auth.NewOAuthService(cfg), webFS)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	return srv, client
+}
+
+func doJSON(t *testing.T, client *http.Client, method, url string, body any, csrf bool) *http.Response {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, url, r)
+	if err != nil {
+		t.Fatalf("new req: %v", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if csrf {
+		req.Header.Set("X-Requested-With", "fetch")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s failed: %v", method, url, err)
+	}
+	return resp
+}
+
+func TestAPIEndToEnd(t *testing.T) {
+	srv, client := newTestServer(t)
+
+	// Health check
+	resp, err := client.Get(srv.URL + "/healthz")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("healthz failed: resp=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	// Unauthenticated /api/me -> 401
+	resp, err = client.Get(srv.URL + "/api/me")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /api/me, got %v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	// Mutating request without CSRF header -> 403
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/auth/dev/login", map[string]string{
+		"email": "admin@localhost.test",
+	}, false)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF header, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Uninvited user rejected by dev login
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/auth/dev/login", map[string]string{
+		"email": "nope@example.com",
+	}, true)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for uninvited email, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Admin login succeeds
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/auth/dev/login", map[string]string{
+		"email": "admin@localhost.test",
+		"name":  "Admin",
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on admin dev login, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Create switch
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/switches", map[string]any{
+		"name":     "Humidifier",
+		"category": "Environment",
+		"keywords": []string{"humidifier"},
+	}, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 create switch, got %d", resp.StatusCode)
+	}
+	var swOut struct {
+		Switch store.Switch `json:"switch"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&swOut)
+	_ = resp.Body.Close()
+
+	// Create entry
+	skin := 8
+	itch := 2
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries", map[string]any{
+		"local_date":        "2026-12-20",
+		"logged_at":         "2026-12-20T20:00:00Z",
+		"notes":             "Ran humidifier overnight, hands felt great!",
+		"skin_score":        skin,
+		"itch_score":        itch,
+		"moisturizer_count": 3,
+		"body_areas":        []string{"Hands"},
+		"switches":          map[string]int{swOut.Switch.ID: 1},
+	}, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 create entry, got %d", resp.StatusCode)
+	}
+	var entOut struct {
+		Entry store.Entry `json:"entry"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&entOut)
+	_ = resp.Body.Close()
+
+	// Upload PNG photo
+	tinyPNG, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	fw, err := mw.CreateFormFile("photo", "check.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	_, _ = fw.Write(tinyPNG)
+	_ = mw.Close()
+
+	upReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/entries/"+entOut.Entry.ID+"/photos", &mpBuf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upReq.Header.Set("X-Requested-With", "fetch")
+	upResp, err := client.Do(upReq)
+	if err != nil || upResp.StatusCode != http.StatusCreated {
+		t.Fatalf("photo upload failed: resp=%v err=%v", upResp, err)
+	}
+	var phOut struct {
+		Photo store.Photo `json:"photo"`
+	}
+	_ = json.NewDecoder(upResp.Body).Decode(&phOut)
+	_ = upResp.Body.Close()
+
+	// Fetch photo back and verify exact PNG bytes
+	phResp, err := client.Get(srv.URL + phOut.Photo.URL)
+	if err != nil || phResp.StatusCode != http.StatusOK {
+		t.Fatalf("get photo failed: %v %v", phResp, err)
+	}
+	phBytes, _ := io.ReadAll(phResp.Body)
+	_ = phResp.Body.Close()
+	if !bytes.Equal(phBytes, tinyPNG) {
+		t.Fatalf("fetched photo bytes mismatch")
+	}
+
+	// Analyze situation
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/insights/analyze", map[string]any{
+		"switch_filters": map[string]string{swOut.Switch.ID: "on"},
+		"lag_days":       0,
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("analyze failed: %d", resp.StatusCode)
+	}
+	var anOut store.AnalyzeResult
+	_ = json.NewDecoder(resp.Body).Decode(&anOut)
+	_ = resp.Body.Close()
+	if anOut.Matched.Days != 1 || anOut.Matched.AvgSkinScore == nil || *anOut.Matched.AvgSkinScore != 8 {
+		t.Fatalf("unexpected analyze result: %+v", anOut)
+	}
+
+	// Export CSV
+	csvResp, err := client.Get(srv.URL + "/api/export?format=csv")
+	if err != nil || csvResp.StatusCode != http.StatusOK {
+		t.Fatalf("export csv failed: %v %v", csvResp, err)
+	}
+	csvBody, _ := io.ReadAll(csvResp.Body)
+	_ = csvResp.Body.Close()
+	if !strings.Contains(string(csvBody), "switch:Humidifier") {
+		t.Fatalf("csv missing dynamic switch column: %s", string(csvBody))
+	}
+
+	// Admin creates one-time invite link
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/admin/invites", map[string]any{
+		"type":         "link",
+		"expires_days": 7,
+	}, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create invite failed: %d", resp.StatusCode)
+	}
+	var invOut struct {
+		InviteURL string `json:"invite_url"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&invOut)
+	_ = resp.Body.Close()
+	if !strings.Contains(invOut.InviteURL, "?invite=") {
+		t.Fatalf("expected invite URL token, got %q", invOut.InviteURL)
+	}
+
+	// Personal Bearer tokens CRUD + MCP endpoint integration + revoke
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/tokens", map[string]any{
+		"name":         "My Gemini CLI",
+		"expires_days": 30,
+	}, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create token failed: %d", resp.StatusCode)
+	}
+	var tokOut struct {
+		Token       store.APIToken `json:"token"`
+		AccessToken string         `json:"access_token"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&tokOut)
+	_ = resp.Body.Close()
+	if !strings.HasPrefix(tokOut.AccessToken, "dlm_") {
+		t.Fatalf("expected dlm_ prefix token, got %q", tokOut.AccessToken)
+	}
+
+	mcpReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"log_eczema_entry","arguments":{"local_date":"2026-12-22","notes":"Logged via MCP","skin_score":7}}}`)))
+	mcpReq.Header.Set("Content-Type", "application/json")
+	mcpReq.Header.Set("Authorization", "Bearer "+tokOut.AccessToken)
+	mcpResp, err := http.DefaultClient.Do(mcpReq)
+	if err != nil || mcpResp.StatusCode != http.StatusOK {
+		t.Fatalf("mcp log call failed: %v %v", mcpResp, err)
+	}
+	_ = mcpResp.Body.Close()
+
+	resp, err = client.Get(srv.URL + "/api/entries?source=agent")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("list agent entries failed: %v %v", resp, err)
+	}
+	var agList struct {
+		Total int `json:"total"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&agList)
+	_ = resp.Body.Close()
+	if agList.Total != 1 {
+		t.Fatalf("expected 1 agent-filled entry, got %d", agList.Total)
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/tokens/"+tokOut.Token.ID, nil)
+	delReq.Header.Set("X-Requested-With", "fetch")
+	delResp, err := client.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke token failed: %v %v", delResp, err)
+	}
+	_ = delResp.Body.Close()
+
+	// Static PWA files served
+	for _, path := range []string{"/", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png"} {
+		r, err := client.Get(srv.URL + path)
+		if err != nil || r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s failed: %v %v", path, r, err)
+		}
+		_ = r.Body.Close()
+	}
+}

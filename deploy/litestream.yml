@@ -1,0 +1,9 @@
+dbs:
+  - path: ${DB_PATH}
+    replicas:
+      - type: gcs
+        bucket: ${LITESTREAM_GCS_BUCKET}
+        path: litestream/dermlog.db
+        sync-interval: 1s
+        snapshot-interval: 24h
+        retention: 168h

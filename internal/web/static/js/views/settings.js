@@ -1,0 +1,400 @@
+import { api } from '../api.js';
+import { el, clear, toast, confirmDialog } from '../dom.js';
+
+export async function renderSettingsView(container, { user, onLoggedOut }) {
+  container.appendChild(el('div', { class: 'page-header' },
+    el('div', {},
+      el('h1', { class: 'page-title' }, 'Settings'),
+      el('p', { class: 'page-subtitle' }, 'Account preferences, data export, and invite management.')
+    )
+  ));
+
+  // Profile card
+  const avatar = user.avatar_url
+    ? el('img', { src: user.avatar_url, alt: user.name || user.email, class: 'avatar-img' })
+    : el('div', { class: 'avatar-fallback' }, (user.name || user.email || '?').charAt(0).toUpperCase());
+
+  const profileCard = el('div', { class: 'card row-between' },
+    el('div', { class: 'row', style: { gap: '12px' } },
+      avatar,
+      el('div', {},
+        el('div', { style: { fontWeight: '700', fontSize: '16px' } }, user.name || user.email),
+        el('div', { class: 'card-muted' }, user.email),
+        el('span', { class: `chip-badge ${user.role === 'admin' ? 'primary' : ''}`, style: { marginTop: '4px' } }, user.role.toUpperCase())
+      )
+    ),
+    el('button', {
+      type: 'button', class: 'btn btn-danger btn-sm',
+      onclick: async () => {
+        try {
+          await api.post('/auth/logout', {});
+        } catch {
+          // ignore
+        }
+        onLoggedOut();
+      }
+    }, 'Sign Out')
+  );
+
+  // Appearance card
+  const curTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  const themeBtn = el('button', {
+    type: 'button', class: 'btn btn-sm',
+    onclick: () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('dermlog-theme', next);
+      themeBtn.textContent = next === 'dark' ? 'Switch to Light' : 'Switch to Dark';
+    }
+  }, curTheme === 'dark' ? 'Switch to Light' : 'Switch to Dark');
+
+  const appearanceCard = el('div', { class: 'card row-between' },
+    el('div', {},
+      el('div', { style: { fontWeight: '700' } }, 'Appearance'),
+      el('div', { class: 'card-muted' }, 'Choose light or dark theme on this device.')
+    ),
+    themeBtn
+  );
+
+  // Export card
+  const exportCard = el('div', { class: 'card stack' },
+    el('h2', { class: 'card-title' }, 'Export Your Data'),
+    el('p', { class: 'card-muted', style: { margin: '0' } },
+      'Download all your journal entries, ratings, medications, substances, and custom switch states.'
+    ),
+    el('div', { class: 'row' },
+      el('a', { href: api.exportURL('csv'), class: 'btn btn-primary btn-sm', download: '' }, 'Download CSV'),
+      el('a', { href: api.exportURL('json'), class: 'btn btn-sm', download: '' }, 'Download JSON')
+    )
+  );
+
+  const agentsWrap = el('div', { class: 'stack' });
+  container.append(profileCard, appearanceCard, exportCard, agentsWrap);
+  await renderAgentsCard(agentsWrap);
+
+  if (user.role === 'admin') {
+    const adminWrap = el('div', { class: 'stack' });
+    container.appendChild(adminWrap);
+    await renderAdminPanel(adminWrap, user);
+  }
+}
+
+async function renderAgentsCard(wrap) {
+  const mcpURL = `${window.location.origin}/mcp`;
+  const tokensList = el('div', { class: 'stack' });
+  const newTokenBox = el('div', { hidden: true });
+
+  const loadTokens = async () => {
+    try {
+      const res = await api.get('/api/tokens');
+      renderTokens(res.tokens || []);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  const renderTokens = (tokens) => {
+    clear(tokensList);
+    if (tokens.length === 0) {
+      tokensList.appendChild(el('div', { class: 'card-muted', style: { fontSize: '13px' } }, 'No connected agents or tokens yet.'));
+      return;
+    }
+    tokens.forEach((tok) => {
+      const typeLabel = tok.token_type === 'oauth' ? 'OAuth App' : 'Bearer Token';
+      const usedStr = tok.last_used_at
+        ? `Last used ${new Date(tok.last_used_at).toLocaleDateString()}`
+        : 'Never used yet';
+      tokensList.appendChild(el('div', { class: 'row-between', style: { padding: '8px 0', borderBottom: '1px solid var(--border)' } },
+        el('div', {},
+          el('div', { class: 'row', style: { gap: '6px' } },
+            el('strong', { style: { fontSize: '13.5px' } }, tok.name),
+            el('span', { class: `chip-badge ${tok.token_type === 'oauth' ? 'agent' : 'primary'}` }, typeLabel)
+          ),
+          el('div', { class: 'card-muted', style: { fontSize: '12px' } }, usedStr)
+        ),
+        el('button', {
+          type: 'button', class: 'btn btn-ghost btn-sm',
+          style: { color: 'var(--danger)' },
+          onclick: async () => {
+            const ok = await confirmDialog(`Revoke "${tok.name}"?`, 'This agent will immediately lose access to your DermLog account.', 'Revoke');
+            if (!ok) return;
+            try {
+              await api.del(`/api/tokens/${encodeURIComponent(tok.id)}`);
+              toast('Connection revoked');
+              loadTokens();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          }
+        }, 'Revoke')
+      ));
+    });
+  };
+
+  const nameIn = el('input', { type: 'text', class: 'input', placeholder: 'Label (e.g. Gemini CLI, Antigravity)', required: true });
+  const daysIn = el('input', { type: 'number', class: 'input', min: '0', max: '3650', value: '365', placeholder: '0 = never' });
+  const tokForm = el('form', {
+    class: 'stack',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api.post('/api/tokens', {
+          name: nameIn.value.trim(),
+          expires_days: Number(daysIn.value) || 0
+        });
+        nameIn.value = '';
+        clear(newTokenBox);
+        newTokenBox.hidden = false;
+        const rawTok = res.access_token;
+        newTokenBox.appendChild(el('div', { class: 'alert alert-info', style: { marginBottom: '0' } },
+          el('div', { style: { fontWeight: '700', marginBottom: '6px' } }, 'Personal Bearer token (copy now — shown once):'),
+          el('div', { class: 'code-copy-box' },
+            el('span', { class: 'mono', style: { flex: '1' } }, rawTok),
+            el('button', {
+              type: 'button', class: 'btn btn-sm btn-primary',
+              onclick: async () => {
+                try {
+                  await navigator.clipboard.writeText(rawTok);
+                  toast('Token copied', 'success');
+                } catch {
+                  toast('Select and copy the token manually');
+                }
+              }
+            }, 'Copy')
+          )
+        ));
+        loadTokens();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+  },
+    el('div', { class: 'grid-2' },
+      el('div', { class: 'field' }, el('label', {}, 'Token label'), nameIn),
+      el('div', { class: 'field' }, el('label', {}, 'Expires in days (0 = never)'), daysIn)
+    ),
+    el('button', { type: 'submit', class: 'btn btn-sm', style: { alignSelf: 'flex-start' } }, 'Create Bearer Token')
+  );
+
+  wrap.appendChild(el('div', { class: 'card stack' },
+    el('h2', { class: 'card-title' }, 'Connected Agents (MCP)'),
+    el('p', { class: 'card-muted', style: { margin: '0' } },
+      'Connect external AI apps (Gemini Connected Apps, Claude, ChatGPT, Gemini CLI, Antigravity) to read your logs and write new entries on your behalf — automatically tagged "Agent Filled".'
+    ),
+    el('div', { class: 'field' },
+      el('label', {}, 'Remote MCP Server URL (OAuth 2.1 supported)'),
+      el('div', { class: 'code-copy-box' },
+        el('span', { class: 'mono', style: { flex: '1' } }, mcpURL),
+        el('button', {
+          type: 'button', class: 'btn btn-sm btn-primary',
+          onclick: async () => {
+            try {
+              await navigator.clipboard.writeText(mcpURL);
+              toast('MCP URL copied', 'success');
+            } catch {
+              toast('Select and copy the URL manually');
+            }
+          }
+        }, 'Copy')
+      )
+    ),
+    el('hr', { class: 'divider' }),
+    el('div', { class: 'label' }, 'Or generate a Personal Bearer Token (for CLI / static configs)'),
+    tokForm,
+    newTokenBox,
+    el('hr', { class: 'divider' }),
+    el('div', { class: 'label' }, 'Active Connections & Tokens'),
+    tokensList
+  ));
+
+  await loadTokens();
+}
+
+async function renderAdminPanel(wrap, currentUser) {
+  const invitesList = el('div', { class: 'stack' });
+  const usersList = el('div', { class: 'stack' });
+  const generatedBox = el('div', { hidden: true });
+
+  const loadAdmin = async () => {
+    try {
+      const [invRes, usrRes] = await Promise.all([
+        api.get('/api/admin/invites'),
+        api.get('/api/admin/users')
+      ]);
+      renderInvites(invRes.invites || []);
+      renderUsers(usrRes.users || []);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  const renderInvites = (invites) => {
+    clear(invitesList);
+    if (invites.length === 0) {
+      invitesList.appendChild(el('div', { class: 'card-muted' }, 'No invites created yet.'));
+      return;
+    }
+    invites.forEach((inv) => {
+      const badgeCls = inv.status === 'pending' ? 'primary' : (inv.status === 'used' ? 'good' : 'bad');
+      invitesList.appendChild(el('div', { class: 'row-between', style: { padding: '8px 0', borderBottom: '1px solid var(--border)' } },
+        el('div', {},
+          el('div', { class: 'row', style: { gap: '6px' } },
+            el('strong', { style: { fontSize: '13.5px' } }, inv.email || 'One-time invite link'),
+            el('span', { class: `chip-badge ${badgeCls}` }, inv.status),
+            inv.role === 'admin' ? el('span', { class: 'chip-badge warn' }, 'admin') : null
+          ),
+          el('div', { class: 'card-muted', style: { fontSize: '12px' } },
+            [inv.has_token ? 'Link token' : 'Email allowlist', inv.note || ''].filter(Boolean).join(' · ')
+          )
+        ),
+        inv.status === 'pending'
+          ? el('button', {
+              type: 'button', class: 'btn btn-ghost btn-sm',
+              style: { color: 'var(--danger)' },
+              onclick: async () => {
+                try {
+                  await api.del(`/api/admin/invites/${encodeURIComponent(inv.id)}`);
+                  toast('Invite revoked');
+                  loadAdmin();
+                } catch (err) {
+                  toast(err.message, 'error');
+                }
+              }
+            }, 'Revoke')
+          : null
+      ));
+    });
+  };
+
+  const renderUsers = (users) => {
+    clear(usersList);
+    users.forEach((u) => {
+      const isSelf = u.id === currentUser.id;
+      usersList.appendChild(el('div', { class: 'row-between', style: { padding: '8px 0', borderBottom: '1px solid var(--border)' } },
+        el('div', {},
+          el('div', { class: 'row', style: { gap: '6px' } },
+            el('strong', { style: { fontSize: '13.5px' } }, u.name || u.email),
+            el('span', { class: `chip-badge ${u.role === 'admin' ? 'primary' : ''}` }, u.role),
+            !u.active ? el('span', { class: 'chip-badge bad' }, 'disabled') : null
+          ),
+          el('div', { class: 'card-muted', style: { fontSize: '12px' } }, u.email)
+        ),
+        isSelf
+          ? el('span', { class: 'card-muted', style: { fontSize: '12px' } }, 'You')
+          : el('button', {
+              type: 'button', class: 'btn btn-sm',
+              onclick: async () => {
+                const nextActive = !u.active;
+                if (!nextActive) {
+                  const ok = await confirmDialog(`Disable ${u.email}?`, 'They will be signed out immediately and blocked from logging in until re-enabled.', 'Disable');
+                  if (!ok) return;
+                }
+                try {
+                  await api.patch(`/api/admin/users/${encodeURIComponent(u.id)}`, { active: nextActive });
+                  toast(nextActive ? 'User enabled' : 'User disabled');
+                  loadAdmin();
+                } catch (err) {
+                  toast(err.message, 'error');
+                }
+              }
+            }, u.active ? 'Disable' : 'Enable')
+      ));
+    });
+  };
+
+  // Invite by email form
+  const emailIn = el('input', { type: 'email', class: 'input', placeholder: 'friend@gmail.com', required: true });
+  const emailNoteIn = el('input', { type: 'text', class: 'input', placeholder: 'Optional note' });
+  const emailForm = el('form', {
+    class: 'stack',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        await api.post('/api/admin/invites', {
+          type: 'email',
+          email: emailIn.value.trim(),
+          note: emailNoteIn.value.trim(),
+          expires_days: 30
+        });
+        emailIn.value = '';
+        emailNoteIn.value = '';
+        toast('Email allowlist invite added', 'success');
+        loadAdmin();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+  },
+    el('div', { class: 'grid-2' }, emailIn, emailNoteIn),
+    el('button', { type: 'submit', class: 'btn btn-primary btn-sm', style: { alignSelf: 'flex-start' } }, 'Allow Email')
+  );
+
+  // One-time invite link form
+  const linkEmailIn = el('input', { type: 'email', class: 'input', placeholder: 'Restrict to email (optional)' });
+  const linkDaysIn = el('input', { type: 'number', class: 'input', min: '1', max: '365', value: '14' });
+  const linkForm = el('form', {
+    class: 'stack',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api.post('/api/admin/invites', {
+          type: 'link',
+          email: linkEmailIn.value.trim(),
+          expires_days: Number(linkDaysIn.value) || 14
+        });
+        linkEmailIn.value = '';
+        clear(generatedBox);
+        generatedBox.hidden = false;
+        const url = res.invite_url;
+        generatedBox.appendChild(el('div', { class: 'alert alert-info', style: { marginBottom: '0' } },
+          el('div', { style: { fontWeight: '700', marginBottom: '6px' } }, 'One-time invite link (copy now — shown once):'),
+          el('div', { class: 'code-copy-box' },
+            el('span', { class: 'mono', style: { flex: '1' } }, url),
+            el('button', {
+              type: 'button', class: 'btn btn-sm btn-primary',
+              onclick: async () => {
+                try {
+                  await navigator.clipboard.writeText(url);
+                  toast('Copied to clipboard', 'success');
+                } catch {
+                  toast('Select and copy the URL manually');
+                }
+              }
+            }, 'Copy')
+          )
+        ));
+        loadAdmin();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+  },
+    el('div', { class: 'grid-2' },
+      el('div', { class: 'field' }, el('label', {}, 'Optional email lock'), linkEmailIn),
+      el('div', { class: 'field' }, el('label', {}, 'Expires in (days)'), linkDaysIn)
+    ),
+    el('button', { type: 'submit', class: 'btn btn-sm', style: { alignSelf: 'flex-start' } }, 'Generate Invite Link')
+  );
+
+  wrap.append(
+    el('div', { class: 'card stack' },
+      el('h2', { class: 'card-title' }, 'Admin · Invite Users'),
+      el('div', { class: 'label' }, 'Allowlist by Google Email'),
+      emailForm,
+      el('hr', { class: 'divider' }),
+      el('div', { class: 'label' }, 'Generate One-Time Invite Link'),
+      linkForm,
+      generatedBox
+    ),
+    el('div', { class: 'card stack' },
+      el('h2', { class: 'card-title' }, 'Admin · Invites'),
+      invitesList
+    ),
+    el('div', { class: 'card stack' },
+      el('h2', { class: 'card-title' }, 'Admin · Users'),
+      usersList
+    )
+  );
+
+  await loadAdmin();
+}

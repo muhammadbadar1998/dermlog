@@ -1,0 +1,38 @@
+services:
+  dermlog:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      PORT: "8080"
+      DATA_DIR: "/data"
+      TRUST_PROXY: "true"
+      COOKIE_SECURE: "auto"
+      DEV_AUTH_ENABLED: "false"
+    volumes:
+      - ../data:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - dermlog
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DERMLOG_DOMAIN: ${DERMLOG_DOMAIN:?Set DERMLOG_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

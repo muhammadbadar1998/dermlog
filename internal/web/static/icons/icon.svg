@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DermLog">
+  <rect width="512" height="512" rx="112" fill="#2a6f5b"/>
+  <path d="M256 106c-12 20-108 138-108 214a108 108 0 0 0 216 0c0-76-96-194-108-214z" fill="#f6f5f0"/>
+  <path d="M256 170v198M256 268c-28-6-52-24-66-48M256 306c28-6 52-24 66-48" stroke="#2a6f5b" stroke-width="18" stroke-linecap="round" fill="none"/>
+</svg>

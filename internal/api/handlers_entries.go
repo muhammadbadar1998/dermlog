@@ -1,0 +1,146 @@
+package api
+
+import (
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"dermlog/internal/auth"
+	"dermlog/internal/store"
+)
+
+func (s *Server) handleListEntries(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	q := r.URL.Query()
+
+	var swState *int
+	switch strings.ToLower(strings.TrimSpace(q.Get("switch_state"))) {
+	case "1", "on":
+		v := 1
+		swState = &v
+	case "0", "off":
+		v := 0
+		swState = &v
+	}
+
+	limit := 100
+	if v := parseOptionalInt(q.Get("limit")); v != nil {
+		limit = *v
+	}
+	offset := 0
+	if v := parseOptionalInt(q.Get("offset")); v != nil {
+		offset = *v
+	}
+
+	filter := store.EntryFilter{
+		Query:        q.Get("q"),
+		FromDate:     q.Get("from"),
+		ToDate:       q.Get("to"),
+		SwitchID:     strings.TrimSpace(q.Get("switch_id")),
+		SwitchState:  swState,
+		BodyArea:     q.Get("body_area"),
+		MinSkinScore: parseOptionalInt(q.Get("min_skin")),
+		MaxSkinScore: parseOptionalInt(q.Get("max_skin")),
+		Source:       q.Get("source"),
+		Limit:        limit,
+		Offset:       offset,
+	}
+
+	entries, total, err := s.store.ListEntries(r.Context(), u.ID, filter)
+	if err != nil {
+		handleStoreErr(w, err, "list entries")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"entries": entries,
+		"total":   total,
+		"limit":   limit,
+		"offset":  offset,
+	})
+}
+
+func (s *Server) handleGetSuggestions(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	sug, err := s.store.GetSuggestions(r.Context(), u.ID)
+	if err != nil {
+		handleStoreErr(w, err, "get suggestions")
+		return
+	}
+	writeJSON(w, http.StatusOK, sug)
+}
+
+func (s *Server) handleGetEntry(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	entryID := r.PathValue("id")
+	entry, err := s.store.GetEntry(r.Context(), u.ID, entryID)
+	if err != nil {
+		handleStoreErr(w, err, "get entry")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
+}
+
+func (s *Server) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	var in store.EntryInput
+	if err := decodeJSON(w, r, 1<<20, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	entry, err := s.store.CreateEntry(r.Context(), u.ID, in)
+	if err != nil {
+		handleStoreErr(w, err, "create entry")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"entry": entry})
+}
+
+func (s *Server) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	entryID := r.PathValue("id")
+	var in store.EntryInput
+	if err := decodeJSON(w, r, 1<<20, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	entry, err := s.store.UpdateEntry(r.Context(), u.ID, entryID, in)
+	if err != nil {
+		handleStoreErr(w, err, "update entry")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
+}
+
+func (s *Server) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	entryID := r.PathValue("id")
+	paths, err := s.store.DeleteEntry(r.Context(), u.ID, entryID)
+	if err != nil {
+		handleStoreErr(w, err, "delete entry")
+		return
+	}
+	for _, p := range paths {
+		if rmErr := s.photos.Delete(p); rmErr != nil {
+			slog.Warn("delete entry photo file", "path", p, "err", rmErr)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSetEntrySwitch(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	entryID := r.PathValue("id")
+	switchID := r.PathValue("switchId")
+	var body struct {
+		State *int `json:"state"` // 1, 0, or null
+	}
+	if err := decodeJSON(w, r, 64<<10, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	if err := s.store.SetEntrySwitch(r.Context(), u.ID, entryID, switchID, body.State); err != nil {
+		handleStoreErr(w, err, "set entry switch")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": body.State})
+}
