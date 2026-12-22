@@ -5,6 +5,20 @@ import {
 } from '../dom.js';
 
 const MOODS = ['Calm', 'Good', 'Okay', 'Tired', 'Stressed', 'Frustrated'];
+
+function parseMoods(raw) {
+  const parts = Array.isArray(raw) ? raw : String(raw || '').split(/[,;]/);
+  const out = [];
+  const seen = new Set();
+  for (const p of parts) {
+    const t = String(p || '').trim();
+    const k = t.toLowerCase();
+    if (!t || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out;
+}
 const CYCLE_PHASES = ['Period', 'Follicular', 'Ovulation', 'Luteal'];
 const STARTER_TRIGGERS = ['Dairy', 'Stress', 'Alcohol', 'Hot Shower', 'Dry Air', 'Fragrance', 'Sweat', 'Dust / Pollen', 'Wool / Rough Fabric'];
 const SWATCH_COLORS = ['#2a6f5b', '#3a7ca5', '#7c5cbf', '#b84439', '#c47b27', '#2f8f83', '#8c5a3c', '#5f6862'];
@@ -115,7 +129,7 @@ export async function renderLogView(container, { user, param, query, navigate })
     restingHR: existing && existing.resting_hr !== null && existing.resting_hr !== undefined ? String(existing.resting_hr) : '',
     hrvMs: existing && existing.hrv_ms !== null && existing.hrv_ms !== undefined ? String(existing.hrv_ms) : '',
     cyclePhase: existing ? (existing.cycle_phase || '') : '',
-    mood: existing ? existing.mood : '',
+    moods: new Set(parseMoods(existing ? existing.mood : '')),
     bodyAreas: new Set(existing ? existing.body_areas : []),
     medications: new Set(existing ? existing.medications : []),
     substances: new Set(existing ? existing.substances : []),
@@ -266,6 +280,7 @@ export async function renderLogView(container, { user, param, query, navigate })
       (d.restingHR !== '' && d.restingHR !== null && d.restingHR !== undefined) ||
       (d.hrvMs !== '' && d.hrvMs !== null && d.hrvMs !== undefined) ||
       (d.cyclePhase && String(d.cyclePhase).trim()) ||
+      (Array.isArray(d.moods) && d.moods.length > 0) ||
       (d.mood && String(d.mood).trim()) ||
       (Array.isArray(d.bodyAreas) && d.bodyAreas.length > 0) ||
       (Array.isArray(d.medications) && d.medications.length > 0) ||
@@ -290,7 +305,7 @@ export async function renderLogView(container, { user, param, query, navigate })
     restingHR: state.restingHR,
     hrvMs: state.hrvMs,
     cyclePhase: state.cyclePhase,
-    mood: state.mood,
+    moods: [...state.moods],
     bodyAreas: [...state.bodyAreas],
     medications: [...state.medications],
     substances: [...state.substances],
@@ -437,7 +452,7 @@ export async function renderLogView(container, { user, param, query, navigate })
             state.restingHR = savedDraft.restingHR !== undefined && savedDraft.restingHR !== null ? String(savedDraft.restingHR) : '';
             state.hrvMs = savedDraft.hrvMs !== undefined && savedDraft.hrvMs !== null ? String(savedDraft.hrvMs) : '';
             state.cyclePhase = savedDraft.cyclePhase || '';
-            state.mood = savedDraft.mood || '';
+            state.moods = new Set(parseMoods(Array.isArray(savedDraft.moods) ? savedDraft.moods : savedDraft.mood));
             state.bodyAreas = new Set(Array.isArray(savedDraft.bodyAreas) ? savedDraft.bodyAreas : []);
             state.medications = new Set(Array.isArray(savedDraft.medications) ? savedDraft.medications : []);
             state.substances = new Set(Array.isArray(savedDraft.substances) ? savedDraft.substances : []);
@@ -975,12 +990,22 @@ export async function renderLogView(container, { user, param, query, navigate })
   const moodWrap = el('div', { class: 'chip-list' });
   const renderMoods = () => {
     clear(moodWrap);
-    MOODS.forEach((m) => {
+    const options = [...MOODS];
+    const lowerSeen = new Set(options.map((m) => m.toLowerCase()));
+    for (const m of state.moods) {
+      if (!lowerSeen.has(m.toLowerCase())) {
+        lowerSeen.add(m.toLowerCase());
+        options.push(m);
+      }
+    }
+    options.forEach((m) => {
+      const activeKey = [...state.moods].find((s) => s.toLowerCase() === m.toLowerCase());
       moodWrap.appendChild(el('button', {
         type: 'button',
-        class: `chip ${state.mood === m ? 'active' : ''}`,
+        class: `chip ${activeKey ? 'active' : ''}`,
         onclick: () => {
-          state.mood = state.mood === m ? '' : m;
+          if (activeKey) state.moods.delete(activeKey);
+          else state.moods.add(m);
           renderMoods();
         }
       }, m));
@@ -1057,7 +1082,7 @@ export async function renderLogView(container, { user, param, query, navigate })
         moistQuickWrap
       )
     ),
-    el('div', { class: 'field' }, el('label', {}, 'How are you feeling? (optional)'), moodWrap)
+    el('div', { class: 'field' }, el('label', {}, 'How are you feeling? (optional · select any)'), moodWrap)
   );
 
   const healthMetricsCard = el('div', { class: 'card stack' },
@@ -1416,7 +1441,7 @@ export async function renderLogView(container, { user, param, query, navigate })
         resting_hr: state.restingHR !== '' ? Math.round(Number(state.restingHR)) : null,
         hrv_ms: state.hrvMs !== '' ? Number(state.hrvMs) : null,
         cycle_phase: state.cyclePhase,
-        mood: state.mood,
+        mood: [...state.moods].join(', '),
         medications: [...state.medications],
         substances: [...state.substances],
         body_areas: [...state.bodyAreas],

@@ -127,6 +127,11 @@ var defaultBodyAreas = []string{
 	"Face", "Neck", "Hands", "Wrists", "Inner Elbows", "Arms", "Behind Knees", "Legs", "Scalp", "Torso",
 }
 
+func splitMoods(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' })
+	return cleanStringSlice(parts)
+}
+
 func validateEntryInput(in *EntryInput) error {
 	now := time.Now().UTC()
 	if strings.TrimSpace(in.LoggedAt) == "" {
@@ -179,7 +184,7 @@ func validateEntryInput(in *EntryInput) error {
 	}
 	in.Notes = strings.TrimSpace(in.Notes)
 	in.MoisturizerNotes = strings.TrimSpace(in.MoisturizerNotes)
-	in.Mood = strings.TrimSpace(in.Mood)
+	in.Mood = strings.Join(splitMoods(in.Mood), ", ")
 	in.Medications = cleanStringSlice(in.Medications)
 	in.Substances = cleanStringSlice(in.Substances)
 	in.BodyAreas = cleanStringSlice(in.BodyAreas)

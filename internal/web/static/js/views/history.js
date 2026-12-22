@@ -388,7 +388,11 @@ export async function renderHistoryView(container, { navigate }) {
     if (e.cycle_phase) badges.push(el('span', { class: 'chip-badge agent' }, `Cycle: ${e.cycle_phase}`));
     if (e.resting_hr !== null && e.resting_hr !== undefined) badges.push(el('span', { class: 'chip-badge' }, `RHR ${e.resting_hr} bpm`));
     if (e.hrv_ms !== null && e.hrv_ms !== undefined) badges.push(el('span', { class: 'chip-badge' }, `HRV ${e.hrv_ms} ms`));
-    if (e.mood) badges.push(el('span', { class: 'chip-badge' }, e.mood));
+    if (e.mood) {
+      String(e.mood).split(/[,;]/).map((s) => s.trim()).filter(Boolean).forEach((m) => {
+        badges.push(el('span', { class: 'chip-badge' }, m));
+      });
+    }
 
     if (e.weather_temp_c !== null && e.weather_temp_c !== undefined || e.weather_humidity !== null && e.weather_humidity !== undefined || e.weather_aqi !== null && e.weather_aqi !== undefined || e.weather_pollen_level) {
       const wParts = [];

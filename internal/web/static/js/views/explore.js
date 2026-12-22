@@ -130,7 +130,9 @@ function aggregateDaily(entries) {
       if (e.woke_up_itching) d.wokeUp = true;
     }
     if (e.cycle_phase) d.cyclePhases.add(e.cycle_phase);
-    if (e.mood) d.moods.add(e.mood);
+    if (e.mood) {
+      String(e.mood).split(/[,;]/).map((s) => s.trim()).filter(Boolean).forEach((m) => d.moods.add(m));
+    }
     for (const a of (e.body_areas || [])) d.bodyAreas.add(a);
     for (const m of (e.medications || [])) d.medications.add(m);
     for (const [swId, st] of Object.entries(e.switches || {})) {

@@ -418,3 +418,38 @@ func TestCalendarStreaksAndExperiments(t *testing.T) {
 		t.Fatalf("expected empty routine changes after delete, got %+v err=%v", list, err)
 	}
 }
+
+func TestMultiMoodNormalizationAndFilter(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	user, err := st.AuthorizeAndUpsertOAuthUser(ctx, store.OAuthIdentity{
+		GoogleSub: "sub-mood-1",
+		Email:     "mood@example.com",
+		Name:      "Mood User",
+	}, "", map[string]bool{"mood@example.com": true})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	created, err := st.CreateEntry(ctx, user.ID, store.EntryInput{
+		LoggedAt:  "2026-12-22T12:00:00Z",
+		LocalDate: "2026-12-22",
+		SkinScore: intPtr(6),
+		Mood:      "Tired, Stressed; tired, ",
+	})
+	if err != nil {
+		t.Fatalf("create entry: %v", err)
+	}
+	if created.Mood != "Tired, Stressed" {
+		t.Fatalf("expected normalized mood %q, got %q", "Tired, Stressed", created.Mood)
+	}
+
+	res, err := st.AnalyzeSituation(ctx, user.ID, store.AnalyzeRequest{Mood: "stressed"})
+	if err != nil {
+		t.Fatalf("analyze situation by mood: %v", err)
+	}
+	if res.Matched.Days != 1 || len(res.MatchingEntries) != 1 {
+		t.Fatalf("expected 1 matching day for mood=stressed, got %+v", res.Matched)
+	}
+}

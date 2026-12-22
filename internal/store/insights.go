@@ -239,8 +239,8 @@ func aggregateDays(entries []Entry, switches []Switch) (map[string]*daySummary, 
 		for _, area := range e.BodyAreas {
 			d.bodyAreas[strings.ToLower(area)] = true
 		}
-		if e.Mood != "" {
-			d.moods[strings.ToLower(e.Mood)] = true
+		for _, m := range splitMoods(e.Mood) {
+			d.moods[strings.ToLower(m)] = true
 		}
 		for swID, state := range e.Switches {
 			if state == 1 {
