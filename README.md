@@ -156,3 +156,8 @@ Open `http://localhost:8000` and click the local Dev Sign-In button.
 ## Deploying to Google Cloud (Zero Firewalls)
 
 See [deploy/gcp-deploy.md](deploy/gcp-deploy.md) for the managed **Cloud Run + Litestream + GCS** guide using `./deploy/cloudrun-deploy.sh` (automatic HTTPS, zero VMs, zero firewalls, typical cost **~$0–$1/mo**), **Google Cloud Build CI/CD** ([cloudbuild.yaml](cloudbuild.yaml)) that updates only the container image without touching SQLite, and connecting external AI agents via `/mcp`. An optional self-hosted VM (`deploy/docker-compose.yml`) config is also included.
+
+## License
+
+Released under the [MIT License](LICENSE) — free to use, modify, fork, and self-host.
+
