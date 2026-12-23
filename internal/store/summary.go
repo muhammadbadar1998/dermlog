@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -20,22 +21,31 @@ type ItemFreq struct {
 	LastUsedDate  string `json:"last_used_date,omitempty"`
 }
 
+// FlareRecoveryStats summarizes how quickly recent flares eased back down to calm days.
+type FlareRecoveryStats struct {
+	ResolvedFlares int     `json:"resolved_flares"`
+	TypicalDays    float64 `json:"typical_days"`
+	LastFlareDays  int     `json:"last_flare_days"`
+	LastFlarePeak  float64 `json:"last_flare_peak"`
+}
+
 // PeriodSummary holds rolling routine, severity, weather, and medication stats.
 type PeriodSummary struct {
-	Days                 int        `json:"days"`
-	LoggedDays           int        `json:"logged_days"`
-	TotalEntries         int        `json:"total_entries"`
-	AvgSkinScore         *float64   `json:"avg_skin_score"`
-	AvgItchScore         *float64   `json:"avg_itch_score"`
-	FlareRatePct         *float64   `json:"flare_rate_pct"`
-	FlareEpisodes        int        `json:"flare_episodes"`
-	ItchWakeupDays       int        `json:"itch_wakeup_days"`
-	AvgMoisturizerPerDay *float64   `json:"avg_moisturizer_per_day"`
-	AvgHumidity          *float64   `json:"avg_humidity"`
-	AvgAQI               *float64   `json:"avg_aqi"`
-	Medications          []ItemFreq `json:"medications"`
-	BodyAreas            []ItemFreq `json:"body_areas"`
-	LatestEntry          *Entry     `json:"latest_entry,omitempty"`
+	Days                 int                 `json:"days"`
+	LoggedDays           int                 `json:"logged_days"`
+	TotalEntries         int                 `json:"total_entries"`
+	AvgSkinScore         *float64            `json:"avg_skin_score"`
+	AvgItchScore         *float64            `json:"avg_itch_score"`
+	FlareRatePct         *float64            `json:"flare_rate_pct"`
+	FlareEpisodes        int                 `json:"flare_episodes"`
+	ItchWakeupDays       int                 `json:"itch_wakeup_days"`
+	AvgMoisturizerPerDay *float64            `json:"avg_moisturizer_per_day"`
+	AvgHumidity          *float64            `json:"avg_humidity"`
+	AvgAQI               *float64            `json:"avg_aqi"`
+	Medications          []ItemFreq          `json:"medications"`
+	BodyAreas            []ItemFreq          `json:"body_areas"`
+	LatestEntry          *Entry              `json:"latest_entry,omitempty"`
+	FlareRecovery        *FlareRecoveryStats `json:"flare_recovery,omitempty"`
 }
 
 // CalendarDay summarizes a single logged date for the monthly heatmap calendar.
@@ -211,7 +221,114 @@ func (s *Store) GetPeriodSummary(ctx context.Context, userID string, days int) (
 	todayUTC := time.Now().UTC().Format("2006-01-02")
 	sum.Medications = sortFreqWithStreaks(medLabel, medDays, medEntries, todayUTC)
 	sum.BodyAreas = sortFreq(areaLabel, areaDays, areaEntries)
+	sum.FlareRecovery = s.computeFlareRecovery(ctx, userID)
 	return sum, nil
+}
+
+func (s *Store) computeFlareRecovery(ctx context.Context, userID string) *FlareRecoveryStats {
+	fromDate := time.Now().UTC().AddDate(0, 0, -180).Format("2006-01-02")
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT local_date, AVG(skin_score)
+		FROM entries
+		WHERE user_id = ? AND skin_score IS NOT NULL AND local_date >= ?
+		GROUP BY local_date
+		ORDER BY local_date ASC`, userID, fromDate)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	type dayScore struct {
+		date time.Time
+		avg  float64
+	}
+	var days []dayScore
+	for rows.Next() {
+		var dStr string
+		var avg float64
+		if err := rows.Scan(&dStr, &avg); err != nil {
+			return nil
+		}
+		dt, err := time.Parse("2006-01-02", dStr)
+		if err != nil {
+			continue
+		}
+		days = append(days, dayScore{date: dt, avg: avg})
+	}
+	if err := rows.Err(); err != nil || len(days) == 0 {
+		return nil
+	}
+
+	type episode struct {
+		start time.Time
+		end   time.Time
+		peak  float64
+	}
+	var episodes []episode
+	for _, d := range days {
+		if d.avg < 7.0 {
+			continue
+		}
+		if len(episodes) == 0 || d.date.Sub(episodes[len(episodes)-1].end).Hours()/24 > 2 {
+			episodes = append(episodes, episode{start: d.date, end: d.date, peak: d.avg})
+		} else {
+			ep := &episodes[len(episodes)-1]
+			ep.end = d.date
+			if d.avg > ep.peak {
+				ep.peak = d.avg
+			}
+		}
+	}
+
+	type resolved struct {
+		days int
+		peak float64
+	}
+	var list []resolved
+	for _, ep := range episodes {
+		for _, d := range days {
+			if !d.date.After(ep.end) {
+				continue
+			}
+			sinceEnd := d.date.Sub(ep.end).Hours() / 24
+			if sinceEnd > 21 {
+				break
+			}
+			if d.avg <= 4.0 {
+				dur := int(d.date.Sub(ep.start).Hours() / 24)
+				if dur < 1 {
+					dur = 1
+				}
+				list = append(list, resolved{days: dur, peak: ep.peak})
+				break
+			}
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	if len(list) > 5 {
+		list = list[len(list)-5:]
+	}
+	durs := make([]int, len(list))
+	for i, r := range list {
+		durs[i] = r.days
+	}
+	sort.Ints(durs)
+	var median float64
+	mid := len(durs) / 2
+	if len(durs)%2 == 1 {
+		median = float64(durs[mid])
+	} else {
+		median = math.Round(float64(durs[mid-1]+durs[mid]) / 2.0)
+	}
+	last := list[len(list)-1]
+	return &FlareRecoveryStats{
+		ResolvedFlares: len(list),
+		TypicalDays:    median,
+		LastFlareDays:  last.days,
+		LastFlarePeak:  round1(last.peak),
+	}
 }
 
 func sortFreqWithStreaks(labels map[string]string, daySets map[string]map[string]bool, counts map[string]int, todayUTC string) []ItemFreq {

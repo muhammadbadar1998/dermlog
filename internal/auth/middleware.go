@@ -33,7 +33,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=(self)")
+		h.Set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)")
 		formAction := "'self'"
 		if strings.HasPrefix(r.URL.Path, "/oauth/") {
 			// Allow OAuth 2.1 consent POST to 302-redirect back to external agent redirect URIs.
@@ -109,6 +109,26 @@ func RequireAuth(st *store.Store, next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), user)))
+	})
+}
+
+// RequireWidgetAuth authenticates either a Bearer Personal API Token (stateless, no CSRF needed)
+// or falls back to standard CSRF-protected browser session cookies.
+func RequireWidgetAuth(cfg *config.Config, st *store.Store, next http.Handler) http.Handler {
+	sessionHandler := CSRFProtect(cfg, RequireAuth(st, next))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHdr := strings.TrimSpace(r.Header.Get("Authorization"))
+		if len(authHdr) > 7 && strings.EqualFold(authHdr[:7], "bearer ") {
+			token := strings.TrimSpace(authHdr[7:])
+			user, _, err := st.GetUserByAPIToken(r.Context(), token)
+			if err != nil {
+				writeAuthError(w, http.StatusUnauthorized, "Invalid or expired API token")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), user)))
+			return
+		}
+		sessionHandler.ServeHTTP(w, r)
 	})
 }
 

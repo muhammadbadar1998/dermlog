@@ -59,19 +59,61 @@ export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-export function applyTheme(theme) {
-  const normalized = theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', normalized);
+export function getThemePref() {
   try {
-    localStorage.setItem('dermlog-theme', normalized);
+    const raw = localStorage.getItem('dermlog-theme');
+    if (raw === 'dark' || raw === 'auto' || raw === 'light') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'light';
+}
+
+export function resolveThemeMode(pref) {
+  if (pref === 'dark') return 'dark';
+  if (pref === 'auto') {
+    const h = new Date().getHours();
+    return (h >= 20 || h < 7) ? 'dark' : 'light';
+  }
+  return 'light';
+}
+
+export function applyTheme(pref) {
+  const normalizedPref = (pref === 'dark' || pref === 'auto') ? pref : 'light';
+  const mode = resolveThemeMode(normalizedPref);
+  document.documentElement.setAttribute('data-theme', mode);
+  document.documentElement.setAttribute('data-theme-pref', normalizedPref);
+  try {
+    localStorage.setItem('dermlog-theme', normalizedPref);
   } catch {
     // ignore storage errors
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', normalized === 'dark' ? '#17161a' : '#fbf8f3');
+    meta.setAttribute('content', mode === 'dark' ? '#17161a' : '#fbf8f3');
   }
-  return normalized;
+  window.dispatchEvent(new CustomEvent('dermlog:theme-changed', { detail: { pref: normalizedPref, mode } }));
+  return mode;
+}
+
+export function getPhotoBlurPref() {
+  try {
+    return localStorage.getItem('dermlog-photo-blur') === 'on';
+  } catch {
+    return false;
+  }
+}
+
+export function applyPhotoBlurPref(enabled) {
+  const on = Boolean(enabled);
+  document.documentElement.setAttribute('data-photo-blur', on ? 'on' : 'off');
+  try {
+    localStorage.setItem('dermlog-photo-blur', on ? 'on' : 'off');
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('dermlog:photo-blur-changed', { detail: { enabled: on } }));
+  return on;
 }
 
 export function toast(message, type = 'info', opts = {}) {

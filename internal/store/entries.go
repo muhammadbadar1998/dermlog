@@ -845,6 +845,29 @@ func (s *Store) GetSuggestions(ctx context.Context, userID string) (*Suggestions
 	}, nil
 }
 
+// IncrementEntryMoisturizer atomically adjusts an entry's moisturizer count by delta (-1 or +1; 0 defaults to +1).
+func (s *Store) IncrementEntryMoisturizer(ctx context.Context, userID, entryID string, delta int) (*Entry, error) {
+	if delta == 0 {
+		delta = 1
+	}
+	if delta < -1 || delta > 1 {
+		return nil, fmt.Errorf("%w: delta must be -1 or 1", ErrInvalidInput)
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE entries
+		SET moisturizer_count = MIN(99, MAX(0, moisturizer_count + ?)), updated_at = ?
+		WHERE id = ? AND user_id = ?`,
+		delta, nowUTC(), entryID, userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetEntry(ctx, userID, entryID)
+}
+
 // CreatePhoto records uploaded photo metadata after the file has been written to disk.
 func (s *Store) CreatePhoto(ctx context.Context, p Photo) (*Photo, error) {
 	var ok int

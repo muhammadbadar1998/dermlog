@@ -424,8 +424,13 @@ a { color: var(--primary); }
     background: var(--primary-soft);
     color: var(--primary);
   }
-  .sidebar-footer {
+  .sidebar-bottom {
     margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sidebar-footer {
     padding: 12px 10px 0;
     border-top: 1px solid var(--border);
     font-size: 12px;
@@ -950,6 +955,10 @@ details.card-details > .details-body {
 }
 .seg button.active-off {
   background: var(--danger);
+  color: #fff;
+}
+.seg button.active {
+  background: var(--primary);
   color: #fff;
 }
 
@@ -1705,9 +1714,229 @@ details.card-details > .details-body {
   .code-copy-box { flex-wrap: wrap; }
 }
 
+/* Mobile slim topbar (quick dark/light toggle + quiet scene button) */
+.mobile-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  margin-bottom: 10px;
+}
+.mobile-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-decoration: none;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 14.5px;
+  letter-spacing: -0.01em;
+}
+.mobile-brand img {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.mobile-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  color: var(--text-muted);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.mobile-icon-btn:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+}
+@media (min-width: 768px) {
+  .mobile-topbar { display: none; }
+}
+
+/* Whisper-quiet sidebar scene pill + shared click-to-open popover */
+.sidebar-scene-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  opacity: 0.85;
+  transition: opacity 0.16s ease, border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+.sidebar-scene-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-scene-pill:hover {
+  opacity: 1;
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+.scene-pill-dot {
+  color: var(--primary);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.scene-popover {
+  position: fixed;
+  left: 14px;
+  bottom: 96px;
+  right: auto;
+  z-index: 45;
+  width: min(280px, calc(100vw - 24px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 13px 14px;
+  box-shadow: var(--shadow-lg);
+}
+.scene-popover.from-top {
+  top: calc(52px + env(safe-area-inset-top));
+  bottom: auto;
+  left: auto;
+  right: 12px;
+}
+.scene-pop-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.scene-pop-caption {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 3px;
+  line-height: 1.45;
+}
+.scene-pop-moon {
+  font-size: 11.5px;
+  color: var(--primary);
+  font-weight: 600;
+  margin-top: 6px;
+}
+html[data-scenery="off"] .sidebar-scene-pill,
+html[data-scenery="off"] .mobile-scene-btn,
+html[data-scenery="off"] .scene-popover {
+  display: none !important;
+}
+
+/* Compact scrollable snippet box for Mobile Widget setup */
+.widget-code {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-height: 220px;
+  white-space: pre;
+  color: var(--text);
+}
+.widget-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* Weather context tags */
+.weather-flag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.weather-flag.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.weather-flag.bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Quiet factual recovery note (strictly inline, never modal) */
+.flare-history-note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 11px;
+  line-height: 1.45;
+}
+
+/* Voice dictation button */
+.btn-mic {
+  padding: 2px 9px;
+  min-height: 26px;
+  font-size: 12px;
+}
+.btn-mic.listening {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  animation: micPulse 1.4s ease-in-out infinite;
+}
+@keyframes micPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-mic.listening { animation: none; }
+}
+
+/* Optional photo privacy blur (tap once to reveal, tap again for lightbox) */
+html[data-photo-blur="on"] .photo-thumb-wrap img:not(.unblurred),
+html[data-photo-blur="on"] .compare-pane img:not(.unblurred) {
+  filter: blur(14px);
+  clip-path: inset(0 round 10px);
+  transition: filter 0.18s ease;
+}
+html[data-photo-blur="on"] .compare-thumb {
+  filter: blur(12px);
+  clip-path: inset(0 round 8px);
+}
+.photo-thumb-wrap img,
+.compare-pane img {
+  transition: filter 0.18s ease;
+}
+
 @media print {
-  .sidebar, .bottom-nav, .no-print, .toast-container, .modal-root, .scenery-layer {
+  .sidebar, .bottom-nav, .no-print, .toast-container, .modal-root, .scenery-layer, .sidebar-scene-pill, .scene-popover, .mobile-topbar {
     display: none !important;
+  }
+  .photo-thumb-wrap img,
+  .compare-pane img,
+  .compare-thumb {
+    filter: none !important;
+    clip-path: none !important;
   }
   body, .shell, .main-area {
     background: #ffffff !important;

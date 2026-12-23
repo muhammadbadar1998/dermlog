@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import {
-  el, clear, toast, debounce, confirmDialog, openLightbox,
+  el, clear, toast, debounce, confirmDialog, openLightbox, getPhotoBlurPref, applyPhotoBlurPref,
   formatFriendlyDate, formatTime, scoreBadgeClass, symptomBadgeClass, fmtNum
 } from '../dom.js';
 
@@ -452,7 +452,16 @@ export async function renderHistoryView(container, { navigate }) {
       ? el('div', { class: 'photo-grid', style: { marginTop: '10px' } },
           ...e.photos.map((p) =>
             el('div', { class: 'photo-thumb-wrap' },
-              el('img', { src: p.url, alt: p.filename, onclick: () => openLightbox(p.url, p.caption || p.body_area || p.filename) })
+              el('img', {
+                src: p.url, alt: p.filename,
+                onclick: (ev) => {
+                  if (getPhotoBlurPref() && !ev.currentTarget.classList.contains('unblurred')) {
+                    ev.currentTarget.classList.add('unblurred');
+                    return;
+                  }
+                  openLightbox(p.url, p.caption || p.body_area || p.filename);
+                }
+              })
             )
           )
         )
@@ -564,7 +573,13 @@ export async function renderHistoryView(container, { navigate }) {
               el('div', { class: 'label', style: { marginBottom: '4px' } }, idx === 0 ? 'Before' : 'After'),
               el('img', {
                 src: p.url, alt: p.body_area || p.filename,
-                onclick: () => openLightbox(p.url, `${p.local_date} ${p.body_area || ''}`.trim())
+                onclick: (ev) => {
+                  if (getPhotoBlurPref() && !ev.currentTarget.classList.contains('unblurred')) {
+                    ev.currentTarget.classList.add('unblurred');
+                    return;
+                  }
+                  openLightbox(p.url, `${p.local_date} ${p.body_area || ''}`.trim());
+                }
               }),
               el('div', { class: 'row', style: { marginTop: '6px', gap: '6px' } },
                 el('strong', { style: { fontSize: '13px' } }, p.local_date),
@@ -639,9 +654,22 @@ export async function renderHistoryView(container, { navigate }) {
       });
     };
 
+    const blurToggleBtn = el('button', {
+      type: 'button',
+      class: `btn btn-sm ${getPhotoBlurPref() ? 'btn-primary' : ''}`,
+      onclick: () => {
+        const next = applyPhotoBlurPref(!getPhotoBlurPref());
+        blurToggleBtn.textContent = next ? 'Photos blurred' : 'Blur photos';
+        blurToggleBtn.classList.toggle('btn-primary', next);
+      }
+    }, getPhotoBlurPref() ? 'Photos blurred' : 'Blur photos');
+
     tabBody.append(
-      el('div', { class: 'card row-between' },
-        areaSel,
+      el('div', { class: 'card row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+        el('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
+          areaSel,
+          blurToggleBtn
+        ),
         el('span', { class: 'card-muted', style: { fontSize: '12.5px' } }, 'Tap any 2 photos to compare Before / After')
       ),
       compareWrap,

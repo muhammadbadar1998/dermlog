@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { el, clear, toast, confirmDialog, applyTheme } from '../dom.js';
+import { el, clear, toast, confirmDialog, applyTheme, getThemePref, getPhotoBlurPref, applyPhotoBlurPref } from '../dom.js';
 import { applySceneryPref, getMoonPhaseInfo, getActiveScenes, rerollScenery } from '../scenery.js';
 
 export async function renderSettingsView(container, { user, onLoggedOut }) {
@@ -38,21 +38,40 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
   );
 
   // Appearance card
-  const curTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-  const themeBtn = el('button', {
-    type: 'button', class: 'btn btn-sm',
+  let curThemePref = getThemePref();
+  const themeSegBtns = [
+    ['light', 'Light'],
+    ['auto', 'Auto'],
+    ['dark', 'Dark']
+  ].map(([val, label]) => el('button', {
+    type: 'button',
+    class: curThemePref === val ? 'active' : '',
+    dataset: { themeVal: val },
     onclick: async () => {
-      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-      applyTheme(next);
-      themeBtn.textContent = next === 'dark' ? 'Switch to Light' : 'Switch to Dark';
+      curThemePref = val;
+      applyTheme(val);
+      syncThemeSeg();
       try {
-        const saved = await api.put('/api/me/preferences', { theme: next });
+        const saved = await api.put('/api/me/preferences', { theme: val });
         Object.assign(user, saved.user);
       } catch {
         // Keep local preference even if offline
       }
     }
-  }, curTheme === 'dark' ? 'Switch to Light' : 'Switch to Dark');
+  }, label));
+  const syncThemeSeg = () => {
+    const activePref = getThemePref();
+    themeSegBtns.forEach((b) => b.classList.toggle('active', b.dataset.themeVal === activePref));
+  };
+  const themeSeg = el('div', { class: 'seg' }, ...themeSegBtns);
+
+  const blurBtn = el('button', {
+    type: 'button', class: 'btn btn-sm',
+    onclick: () => {
+      const next = applyPhotoBlurPref(!getPhotoBlurPref());
+      blurBtn.textContent = next ? 'Turn Off' : 'Turn On';
+    }
+  }, getPhotoBlurPref() ? 'Turn Off' : 'Turn On');
 
   const restoreSugBtn = el('button', {
     type: 'button', class: 'btn btn-sm',
@@ -94,12 +113,20 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
   }, 'New Surprise');
 
   const appearanceCard = el('div', { class: 'card stack' },
+    el('div', { class: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+      el('div', { style: { flex: '1', minWidth: '180px' } },
+        el('div', { style: { fontWeight: '700' } }, 'Appearance'),
+        el('div', { class: 'card-muted' }, 'Light is default. Auto switches to dark from 8 PM–7 AM.')
+      ),
+      themeSeg
+    ),
+    el('hr', { class: 'divider', style: { margin: '4px 0' } }),
     el('div', { class: 'row-between' },
       el('div', {},
-        el('div', { style: { fontWeight: '700' } }, 'Appearance'),
-        el('div', { class: 'card-muted' }, 'Light mode is the default. Your choice syncs across devices.')
+        el('div', { style: { fontWeight: '700' } }, 'Photo Privacy Blur'),
+        el('div', { class: 'card-muted' }, 'Blur skin photos until tapped — handy in public.')
       ),
-      themeBtn
+      blurBtn
     ),
     el('hr', { class: 'divider', style: { margin: '4px 0' } }),
     el('div', { class: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
@@ -137,7 +164,8 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
   const weatherWrap = el('div', { class: 'stack' });
   const healthWrap = el('div', { class: 'stack' });
   const agentsWrap = el('div', { class: 'stack' });
-  container.append(profileCard, appearanceCard, healthWrap, weatherWrap, exportCard, agentsWrap);
+  const widgetsWrap = el('div', { class: 'stack' });
+  container.append(profileCard, appearanceCard, healthWrap, weatherWrap, exportCard, agentsWrap, widgetsWrap);
 
   // Check URL hash query param for Google Health OAuth callback status
   const hashQ = (window.location.hash || '').split('?')[1] || '';
@@ -152,7 +180,8 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
 
   renderWeatherCard(weatherWrap, user);
   await renderHealthCard(healthWrap);
-  await renderAgentsCard(agentsWrap);
+  const reloadTokens = await renderAgentsCard(agentsWrap);
+  renderWidgetsCard(widgetsWrap, { onTokenCreated: reloadTokens });
 
   if (user.role === 'admin') {
     const adminWrap = el('div', { class: 'stack' });
@@ -508,6 +537,235 @@ async function renderAgentsCard(wrap) {
   ));
 
   await loadTokens();
+  return loadTokens;
+}
+
+function buildScriptableCode(baseURL, token) {
+  return `// DermLog Home Screen Widget (Scriptable — iOS)
+const BASE_URL = ${JSON.stringify(baseURL)};
+const TOKEN = ${JSON.stringify(token)};
+
+function localYMD(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return \`\${y}-\${m}-\${day}\`;
+}
+
+async function fetchToday() {
+  const req = new Request(\`\${BASE_URL}/api/widget/today?local_date=\${localYMD(new Date())}\`);
+  req.headers = { Authorization: \`Bearer \${TOKEN}\` };
+  req.timeoutInterval = 10;
+  return await req.loadJSON();
+}
+
+function scoreColor(s) {
+  if (s === null || s === undefined) return new Color('#7f8a84');
+  if (s <= 3) return new Color('#2a6f5b');
+  if (s <= 6) return new Color('#c47b27');
+  return new Color('#b84439');
+}
+
+const w = new ListWidget();
+w.url = BASE_URL;
+w.backgroundColor = Color.dynamic(new Color('#fbf8f3'), new Color('#191a1d'));
+w.setPadding(14, 14, 14, 14);
+
+const hdr = w.addText('DermLog');
+hdr.font = Font.semiboldSystemFont(12);
+hdr.textColor = new Color('#2a6f5b');
+w.addSpacer(6);
+
+try {
+  const data = await fetchToday();
+  if (data.skin_score !== null && data.skin_score !== undefined) {
+    const score = w.addText(\`Skin \${data.skin_score}/10\`);
+    score.font = Font.boldSystemFont(22);
+    score.textColor = scoreColor(data.skin_score);
+  } else {
+    const score = w.addText(data.logged_today ? 'Logged today' : 'Not logged');
+    score.font = Font.boldSystemFont(18);
+    score.textColor = Color.dynamic(new Color('#202622'), new Color('#eef1ef'));
+  }
+  w.addSpacer(4);
+  const moist = w.addText(\`Moisturized: \${data.moisturizer_count || 0}×\`);
+  moist.font = Font.mediumSystemFont(12);
+  moist.textColor = Color.dynamic(new Color('#4f5b55'), new Color('#a9b5ae'));
+
+  const envParts = [];
+  if (data.weather_humidity !== undefined && data.weather_humidity !== null) envParts.push(\`\${data.weather_humidity}% RH\`);
+  if (data.weather_flag) envParts.push(data.weather_flag);
+  if (envParts.length) {
+    w.addSpacer(2);
+    const env = w.addText(envParts.join(' · '));
+    env.font = Font.regularSystemFont(11);
+    env.textColor = data.weather_flag ? new Color('#c47b27') : Color.dynamic(new Color('#6d7872'), new Color('#8c9891'));
+  }
+  if (data.avg_skin_14d !== null && data.avg_skin_14d !== undefined) {
+    w.addSpacer(6);
+    const avg = w.addText(\`14d avg: \${Number(data.avg_skin_14d).toFixed(1)}/10\`);
+    avg.font = Font.regularSystemFont(10);
+    avg.textColor = Color.dynamic(new Color('#7b8680'), new Color('#7f8b84'));
+  }
+} catch (err) {
+  const msg = w.addText('Tap to open DermLog');
+  msg.font = Font.mediumSystemFont(13);
+  msg.textColor = Color.dynamic(new Color('#4f5b55'), new Color('#a9b5ae'));
+}
+
+if (config.runsInWidget) {
+  Script.setWidget(w);
+} else {
+  w.presentSmall();
+}
+Script.complete();`;
+}
+
+function makeCopyRow(label, getValue, copyLabel = 'Copy') {
+  const textSpan = el('span', { class: 'mono', style: { flex: '1', minWidth: '0', wordBreak: 'break-all' } }, getValue());
+  const copyBtn = el('button', {
+    type: 'button',
+    class: 'btn btn-sm',
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(getValue());
+        toast(`${label} copied`, 'success');
+      } catch {
+        toast('Select and copy manually');
+      }
+    }
+  }, copyLabel);
+  const row = el('div', { class: 'field' },
+    el('label', {}, label),
+    el('div', { class: 'code-copy-box' }, textSpan, copyBtn)
+  );
+  return { row, refresh: () => { textSpan.textContent = getValue(); } };
+}
+
+function renderWidgetsCard(wrap, { onTokenCreated } = {}) {
+  const origin = window.location.origin;
+  let widgetToken = 'PASTE_YOUR_TOKEN_HERE';
+
+  const statusNote = el('div', { class: 'alert alert-info', hidden: true, style: { marginBottom: '0', fontSize: '12.5px' } });
+  const refreshers = [];
+
+  const refreshAllSnippets = () => {
+    refreshers.forEach((fn) => fn());
+  };
+
+  const genBtn = el('button', {
+    type: 'button',
+    class: 'btn btn-primary btn-sm',
+    onclick: async () => {
+      genBtn.disabled = true;
+      genBtn.textContent = 'Generating…';
+      try {
+        const res = await api.post('/api/tokens', { name: 'Mobile Widget', expires_days: 0 });
+        widgetToken = res.access_token;
+        refreshAllSnippets();
+        statusNote.textContent = 'Widget token ready and inserted below (shown once — copy your snippet now).';
+        statusNote.hidden = false;
+        toast('Mobile Widget token created', 'success');
+        if (onTokenCreated) await onTokenCreated();
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        genBtn.disabled = false;
+        genBtn.textContent = 'Generate Widget Token';
+      }
+    }
+  }, 'Generate Widget Token');
+
+  // Accordion 1: iPhone Live Widget (Scriptable)
+  const scriptPre = el('pre', { class: 'widget-code' }, buildScriptableCode(origin, widgetToken));
+  refreshers.push(() => { scriptPre.textContent = buildScriptableCode(origin, widgetToken); });
+  const copyScriptBtn = el('button', {
+    type: 'button',
+    class: 'btn btn-primary btn-sm',
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(buildScriptableCode(origin, widgetToken));
+        toast('Scriptable widget script copied', 'success');
+      } catch {
+        toast('Select and copy the script manually');
+      }
+    }
+  }, 'Copy Scriptable Script');
+
+  const scriptableDetails = el('details', { class: 'card-details', style: { marginBottom: '0', boxShadow: 'none' } },
+    el('summary', {}, 'iPhone · Live Home Screen Widget (Scriptable)'),
+    el('div', { class: 'details-body stack' },
+      el('ol', { class: 'widget-steps' },
+        el('li', {}, 'Install free Scriptable from the App Store.'),
+        el('li', {}, 'Tap "Generate Widget Token" above, then copy the script below into a new Scriptable script named DermLog.'),
+        el('li', {}, 'Add a Small Scriptable widget to your Home Screen and choose DermLog.')
+      ),
+      el('div', { class: 'row' }, copyScriptBtn),
+      scriptPre
+    )
+  );
+
+  // Accordion 2: iPhone 1-Tap Buttons (Apple Shortcuts)
+  const scUrl = makeCopyRow('POST URL', () => `${origin}/api/widget/quick`);
+  const scAuth = makeCopyRow('Authorization header', () => `Bearer ${widgetToken}`);
+  const scMoist = makeCopyRow('+1 Moisturized JSON body', () => '{"action":"moisturize"}');
+  const scCalm = makeCopyRow('Calm Day JSON body', () => '{"action":"calm_day"}');
+  const scSkin = makeCopyRow('Quick Skin Score JSON body (1–10)', () => '{"action":"skin","skin_score":4}');
+  refreshers.push(scUrl.refresh, scAuth.refresh, scMoist.refresh, scCalm.refresh, scSkin.refresh);
+
+  const shortcutsDetails = el('details', { class: 'card-details', style: { marginBottom: '0', boxShadow: 'none' } },
+    el('summary', {}, 'iPhone · 1-Tap Buttons (Apple Shortcuts)'),
+    el('div', { class: 'details-body stack' },
+      el('ol', { class: 'widget-steps' },
+        el('li', {}, 'Open Apple Shortcuts → New Shortcut → add "Get Contents of URL".'),
+        el('li', {}, 'Set Method to POST, paste the URL, add header Authorization, and choose Request Body = JSON (copy one of the presets below).'),
+        el('li', {}, 'Share → Add to Home Screen, or map to your Lock Screen / Action Button.')
+      ),
+      scUrl.row,
+      scAuth.row,
+      scMoist.row,
+      scCalm.row,
+      scSkin.row
+    )
+  );
+
+  // Accordion 3: Android (KWGT / HTTP Shortcuts)
+  const andGet = makeCopyRow('GET Today URL (KWGT live widget)', () => `${origin}/api/widget/today`);
+  const andFormula = makeCopyRow('KWGT status text formula', () => `$wg("${origin}/api/widget/today", json, .status_line)$`);
+  const andAuth = makeCopyRow('Authorization header', () => `Bearer ${widgetToken}`);
+  const andPost = makeCopyRow('POST Quick Log URL (HTTP Shortcuts)', () => `${origin}/api/widget/quick`);
+  const andBody = makeCopyRow('+1 Moisturized JSON body', () => '{"action":"moisturize"}');
+  refreshers.push(andGet.refresh, andFormula.refresh, andAuth.refresh, andPost.refresh, andBody.refresh);
+
+  const androidDetails = el('details', { class: 'card-details', style: { marginBottom: '0', boxShadow: 'none' } },
+    el('summary', {}, 'Android · Live Widget & 1-Tap Buttons (KWGT / HTTP Shortcuts)'),
+    el('div', { class: 'details-body stack' },
+      el('ol', { class: 'widget-steps' },
+        el('li', {}, 'For 1-tap Home Screen buttons: install HTTP Shortcuts, create a POST shortcut with the URL, Authorization header, and JSON body below.'),
+        el('li', {}, 'For a live text widget: use KWGT with the GET URL (and Bearer header) to read .status_line, .skin_score, .moisturizer_count, or .weather_flag.'),
+        el('li', {}, 'Tip: you can also long-press the installed DermLog PWA icon for Log Today, History, and Triggers shortcuts.')
+      ),
+      andGet.row,
+      andFormula.row,
+      andAuth.row,
+      andPost.row,
+      andBody.row
+    )
+  );
+
+  wrap.appendChild(el('div', { class: 'card stack' },
+    el('div', { class: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+      el('h2', { class: 'card-title', style: { margin: '0' } }, 'Mobile Home Screen Widgets & Shortcuts'),
+      genBtn
+    ),
+    el('p', { class: 'card-muted', style: { margin: '0' } },
+      'Add a live Home Screen widget or 1-tap +1 Moisturized / Calm Day buttons on iPhone or Android — $0, no App Store needed. Revoke tokens anytime in Connected Agents above.'
+    ),
+    statusNote,
+    scriptableDetails,
+    shortcutsDetails,
+    androidDetails
+  ));
 }
 
 async function renderAdminPanel(wrap, currentUser) {

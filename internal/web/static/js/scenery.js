@@ -3,19 +3,19 @@ const SYNODIC_MONTH_DAYS = 29.53058867;
 const NEW_MOON_EPOCH_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
 
 export const DAY_SCENES = [
-  { id: 'day-meadow', title: 'Woodland Grazing' },
-  { id: 'day-apples', title: 'Children Feeding Apples' },
-  { id: 'day-balloon', title: 'Hot Air Balloon' },
-  { id: 'day-butterfly', title: 'Butterfly Friend' },
-  { id: 'day-stream', title: 'Forest Brook' }
+  { id: 'day-meadow', title: 'Woodland Grazing', caption: 'A quiet meadow morning. Take today one gentle step at a time.' },
+  { id: 'day-apples', title: 'Children Feeding Apples', caption: 'Crunchy apple break by the trees — small kindnesses count.' },
+  { id: 'day-balloon', title: 'Hot Air Balloon', caption: 'Drifting above the treetops with a fluttering red scarf.' },
+  { id: 'day-butterfly', title: 'Butterfly Friend', caption: 'Stopped to say hello to a butterfly in the sunshine.' },
+  { id: 'day-stream', title: 'Forest Brook', caption: 'Cool water, stepping stones, and a little paper boat passing by.' }
 ];
 
 export const NIGHT_SCENES = [
-  { id: 'night-sleeping', title: 'Moonlit Rest' },
-  { id: 'night-rudolph', title: 'Secret Rudolph' },
-  { id: 'night-lanterns', title: 'Floating Sky Lanterns' },
-  { id: 'night-aurora', title: 'Northern Lights' },
-  { id: 'night-balloon', title: 'Moonlit Lantern Balloon' }
+  { id: 'night-sleeping', title: 'Moonlit Rest', caption: 'Curled up under the real moon phase tonight. Rest easy.' },
+  { id: 'night-rudolph', title: 'Secret Rudolph', caption: 'Definitely just a regular deer. Ignore the glowing nose.' },
+  { id: 'night-lanterns', title: 'Floating Sky Lanterns', caption: 'Warm lanterns rising quietly into the night sky.' },
+  { id: 'night-aurora', title: 'Northern Lights', caption: 'Soft ribbons of color drifting overhead while the woods sleep.' },
+  { id: 'night-balloon', title: 'Moonlit Lantern Balloon', caption: 'A quiet night voyage past the stars and a sleepy owl.' }
 ];
 
 let activeDayId = DAY_SCENES[0].id;
@@ -72,6 +72,7 @@ export function setActiveScenes(dayId, nightId) {
     // ignore
   }
   renderSceneryIntoRoot();
+  window.dispatchEvent(new CustomEvent('dermlog:scenery-changed'));
   return getActiveScenes();
 }
 
@@ -79,6 +80,7 @@ export function rerollScenery() {
   activeDayId = pickRandomScene(DAY_SCENES, 'dermlog-last-day-scene');
   activeNightId = pickRandomScene(NIGHT_SCENES, 'dermlog-last-night-scene');
   renderSceneryIntoRoot();
+  window.dispatchEvent(new CustomEvent('dermlog:scenery-changed'));
   return getActiveScenes();
 }
 
@@ -112,6 +114,7 @@ export function applySceneryPref(enabled) {
   } catch {
     // ignore storage errors
   }
+  window.dispatchEvent(new CustomEvent('dermlog:scenery-changed'));
   return on;
 }
 

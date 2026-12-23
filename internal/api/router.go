@@ -89,9 +89,14 @@ func NewServer(
 	mux.Handle("DELETE /api/entries/suggestions/hide", authed(s.handleUnhideSuggestion))
 	mux.Handle("GET /api/entries/summary", authed(s.handleGetSummary))
 	mux.Handle("GET /api/entries/calendar", authed(s.handleGetCalendar))
+
+	// Mobile Home Screen widgets & Shortcuts (Bearer API token OR session cookie)
+	mux.Handle("GET /api/widget/today", auth.RequireWidgetAuth(cfg, st, http.HandlerFunc(s.handleWidgetToday)))
+	mux.Handle("POST /api/widget/quick", auth.RequireWidgetAuth(cfg, st, http.HandlerFunc(s.handleWidgetQuick)))
 	mux.Handle("GET /api/entries/{id}", authed(s.handleGetEntry))
 	mux.Handle("PUT /api/entries/{id}", authed(s.handleUpdateEntry))
 	mux.Handle("DELETE /api/entries/{id}", authed(s.handleDeleteEntry))
+	mux.Handle("POST /api/entries/{id}/moisturize", authed(s.handleIncrementMoisturizer))
 	mux.Handle("PUT /api/entries/{id}/switches/{switchId}", authed(s.handleSetEntrySwitch))
 
 	// Photos
@@ -164,6 +169,8 @@ func NewServer(
 			if path == "sw.js" {
 				w.Header().Set("Cache-Control", "no-cache")
 				w.Header().Set("Service-Worker-Allowed", "/")
+			} else if strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".css") || strings.HasSuffix(path, ".webmanifest") {
+				w.Header().Set("Cache-Control", "no-cache")
 			}
 			if path != "" {
 				if info, err := fs.Stat(webFS, path); err == nil && !info.IsDir() {

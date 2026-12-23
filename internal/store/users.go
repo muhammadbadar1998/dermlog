@@ -278,7 +278,7 @@ func scanUserRow(row interface{ Scan(...any) error }) (*User, error) {
 	); err != nil {
 		return nil, err
 	}
-	if u.Theme != "dark" {
+	if u.Theme != "dark" && u.Theme != "auto" {
 		u.Theme = "light"
 	}
 	u.GoogleSub = fromNullString(googleSub)
@@ -318,11 +318,11 @@ func (s *Store) UpdateUserWeatherLocation(ctx context.Context, userID, city stri
 		FROM users WHERE id = ?`, userID))
 }
 
-// UpdateUserTheme saves the user's UI theme preference ('light' or 'dark').
+// UpdateUserTheme saves the user's UI theme preference ('light', 'dark', or 'auto').
 func (s *Store) UpdateUserTheme(ctx context.Context, userID, theme string) (*User, error) {
 	theme = strings.ToLower(strings.TrimSpace(theme))
-	if theme != "light" && theme != "dark" {
-		return nil, fmt.Errorf("%w: theme must be 'light' or 'dark'", ErrInvalidInput)
+	if theme != "light" && theme != "dark" && theme != "auto" {
+		return nil, fmt.Errorf("%w: theme must be 'light', 'dark', or 'auto'", ErrInvalidInput)
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET theme = ? WHERE id = ?`, theme, userID)
 	if err != nil {

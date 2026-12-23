@@ -261,6 +261,29 @@ func TestAPIEndToEnd(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
+	// Increment moisturizer endpoint (+1 and -1)
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries/"+entOut.Entry.ID+"/moisturize", map[string]any{"delta": 1}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("increment moisturizer failed: %d", resp.StatusCode)
+	}
+	var moistOut struct {
+		Entry store.Entry `json:"entry"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&moistOut)
+	_ = resp.Body.Close()
+	if moistOut.Entry.MoisturizerCount != 4 {
+		t.Fatalf("expected moisturizer_count=4 after +1, got %d", moistOut.Entry.MoisturizerCount)
+	}
+	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/entries/"+entOut.Entry.ID+"/moisturize", map[string]any{"delta": -1}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("decrement moisturizer failed: %d", resp.StatusCode)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&moistOut)
+	_ = resp.Body.Close()
+	if moistOut.Entry.MoisturizerCount != 3 {
+		t.Fatalf("expected moisturizer_count=3 after -1, got %d", moistOut.Entry.MoisturizerCount)
+	}
+
 	// Analyze situation
 	resp = doJSON(t, client, http.MethodPost, srv.URL+"/api/insights/analyze", map[string]any{
 		"switch_filters": map[string]string{swOut.Switch.ID: "on"},
@@ -576,4 +599,168 @@ func TestAPIEndToEnd(t *testing.T) {
 		t.Fatalf("delete experiment failed: %d", delResp2.StatusCode)
 	}
 	_ = delResp2.Body.Close()
+}
+
+func TestWidgetEndpointsWithBearerToken(t *testing.T) {
+	srv, cookieClient := newTestServer(t)
+
+	// Unauthenticated & invalid Bearer token return 401.
+	plainClient := &http.Client{}
+	resp, err := plainClient.Get(srv.URL + "/api/widget/today")
+	if err != nil {
+		t.Fatalf("get widget today unauth: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated, got %d", resp.StatusCode)
+	}
+
+	reqBad, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/widget/today", nil)
+	reqBad.Header.Set("Authorization", "Bearer dl_invalid_token")
+	resp, err = plainClient.Do(reqBad)
+	if err != nil {
+		t.Fatalf("get widget today bad token: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 invalid bearer token, got %d", resp.StatusCode)
+	}
+
+	// Sign in via cookie client to generate a Personal API Token.
+	resp = doJSON(t, cookieClient, http.MethodPost, srv.URL+"/auth/dev/login", map[string]string{
+		"email": "admin@localhost.test",
+		"name":  "Admin",
+	}, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dev login failed: %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	resp = doJSON(t, cookieClient, http.MethodPost, srv.URL+"/api/tokens", map[string]any{
+		"name":         "Mobile Widget",
+		"expires_days": 0,
+	}, true)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create token failed: %d", resp.StatusCode)
+	}
+	var tokOut struct {
+		AccessToken string `json:"access_token"`
+		Token       struct {
+			ID string `json:"id"`
+		} `json:"token"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&tokOut)
+	_ = resp.Body.Close()
+	if tokOut.AccessToken == "" || tokOut.Token.ID == "" {
+		t.Fatalf("expected access_token and token.id, got %+v", tokOut)
+	}
+
+	bearerDo := func(method, url string, body any) *http.Response {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, url, rdr)
+		if err != nil {
+			t.Fatalf("new req: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tokOut.AccessToken)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		out, err := plainClient.Do(req)
+		if err != nil {
+			t.Fatalf("do bearer %s %s: %v", method, url, err)
+		}
+		return out
+	}
+
+	// Empty today state (no cookies, no X-Requested-With).
+	resp = bearerDo(http.MethodGet, srv.URL+"/api/widget/today?local_date=2026-12-22", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("widget today empty failed: %d", resp.StatusCode)
+	}
+	var today map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&today)
+	_ = resp.Body.Close()
+	if today["logged_today"] != false {
+		t.Fatalf("expected logged_today=false, got %+v", today)
+	}
+
+	// First moisturize creates entry (count=1), second increments (count=2).
+	resp = bearerDo(http.MethodPost, srv.URL+"/api/widget/quick", map[string]any{
+		"action":     "moisturize",
+		"local_date": "2026-12-22",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first moisturize expected 201, got %d", resp.StatusCode)
+	}
+	var qOut map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&qOut)
+	_ = resp.Body.Close()
+	if qOut["moisturizer_count"] != float64(1) {
+		t.Fatalf("expected moisturizer_count=1, got %+v", qOut)
+	}
+
+	resp = bearerDo(http.MethodPost, srv.URL+"/api/widget/quick", map[string]any{
+		"action":     "moisturize",
+		"local_date": "2026-12-22",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("second moisturize expected 200, got %d", resp.StatusCode)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&qOut)
+	_ = resp.Body.Close()
+	if qOut["moisturizer_count"] != float64(2) {
+		t.Fatalf("expected moisturizer_count=2, got %+v", qOut)
+	}
+
+	// Quick skin score creates entry.
+	resp = bearerDo(http.MethodPost, srv.URL+"/api/widget/quick", map[string]any{
+		"action":     "skin",
+		"local_date": "2026-12-22",
+		"skin_score": 3,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("quick skin expected 201, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Calm day shortcut works.
+	resp = bearerDo(http.MethodPost, srv.URL+"/api/widget/quick", map[string]any{
+		"action":     "calm_day",
+		"local_date": "2026-12-23",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("calm_day expected 201, got %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Check updated today snapshot & status_line.
+	resp = bearerDo(http.MethodGet, srv.URL+"/api/widget/today?local_date=2026-12-22", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("widget today updated failed: %d", resp.StatusCode)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&today)
+	_ = resp.Body.Close()
+	if today["logged_today"] != true || today["moisturizer_count"] != float64(2) || today["skin_score"] != float64(3) {
+		t.Fatalf("unexpected today payload: %+v", today)
+	}
+	if line, _ := today["status_line"].(string); !strings.Contains(line, "Skin 3/10") || !strings.Contains(line, "Moist 2×") {
+		t.Fatalf("unexpected status_line: %q", line)
+	}
+
+	// Revoking token immediately blocks widget access.
+	delResp := doJSON(t, cookieClient, http.MethodDelete, srv.URL+"/api/tokens/"+tokOut.Token.ID, nil, true)
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke token failed: %d", delResp.StatusCode)
+	}
+	_ = delResp.Body.Close()
+
+	resp = bearerDo(http.MethodGet, srv.URL+"/api/widget/today?local_date=2026-12-22", nil)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after token revoke, got %d", resp.StatusCode)
+	}
 }

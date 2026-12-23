@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dermlog-shell-v17';
+const CACHE_NAME = 'dermlog-shell-v20';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -24,7 +24,7 @@ const SHELL_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) => cache.addAll(SHELL_ASSETS.map((url) => new Request(url, { cache: 'no-cache' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -57,21 +57,31 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigation so app updates roll out smoothly.
-  if (req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+  // Network-first for HTML, JS, and CSS so un-hashed ES module graphs never mix stale & fresh files.
+  const isCode =
+    req.mode === 'navigate' ||
+    url.pathname === '/' ||
+    url.pathname === '/index.html' ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css');
+
+  if (isCode) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
+          if (res.ok) {
+            const clone = res.clone();
+            const key = (req.mode === 'navigate' || url.pathname === '/') ? '/index.html' : req;
+            caches.open(CACHE_NAME).then((cache) => cache.put(key, clone));
+          }
           return res;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match((req.mode === 'navigate' || url.pathname === '/') ? '/index.html' : req))
     );
     return;
   }
 
-  // Stale-while-revalidate for static shell assets.
+  // Stale-while-revalidate for icons and other static shell assets.
   event.respondWith(
     caches.match(req).then((cached) => {
       const network = fetch(req)

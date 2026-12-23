@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import {
-  el, clear, toast, openModal, openLightbox,
+  el, clear, toast, openModal, openLightbox, getPhotoBlurPref,
   toLocalDateInput, toLocalTimeInput, combineLocalDateTime, formatTime, formatFriendlyDate
 } from '../dom.js';
 
@@ -51,13 +51,52 @@ function isCurrentLocalDate(ymd) {
   return diffDays >= -1 && diffDays <= 1;
 }
 
-function formatWeatherParts(tempC, humidity, summary, aqi, pollenLevel) {
+function buildWeatherFlags(humidity, aqi, pollenLevel) {
+  const flags = [];
+  if (humidity !== null && humidity !== undefined) {
+    if (humidity < 35) flags.push({ label: 'Dry air', tone: 'warn' });
+    else if (humidity >= 80) flags.push({ label: 'Humid', tone: 'warn' });
+  }
+  if (aqi !== null && aqi !== undefined && aqi > 100) {
+    flags.push({ label: 'Poor AQI', tone: 'bad' });
+  }
+  if (pollenLevel) {
+    const low = String(pollenLevel).toLowerCase();
+    if (low === 'high' || low === 'very high') {
+      flags.push({ label: `${pollenLevel} pollen`, tone: low === 'very high' ? 'bad' : 'warn' });
+    }
+  }
+  return flags;
+}
+
+function saveSuccessToast(isEditing, st) {
+  if (isEditing) return { message: 'Entry updated', type: 'success' };
+  const isFlare = (st.skinScore !== null && st.skinScore >= 7) || (st.itchScore !== null && st.itchScore >= 7) || st.wokeUpItching === true;
+  if (isFlare) {
+    return {
+      message: 'Saved — rough days are the hardest to log and the most useful later. Hope tonight’s gentler.',
+      type: 'success',
+      opts: { duration: 4200 }
+    };
+  }
+  if (st.skinScore !== null && st.skinScore <= 3) {
+    return { message: 'Saved — glad today’s a calmer skin day.', type: 'success' };
+  }
+  return { message: 'Entry saved', type: 'success' };
+}
+
+function formatWeatherParts(tempC, humidity, summary, aqi, pollenLevel, skipFlaggedPollen = false) {
   const parts = [];
   if (tempC !== null && tempC !== undefined) parts.push(`${Math.round(tempC)}°C`);
   if (humidity !== null && humidity !== undefined) parts.push(`${humidity}% RH`);
   if (summary) parts.push(summary);
   if (aqi !== null && aqi !== undefined) parts.push(`AQI ${aqi}`);
-  if (pollenLevel) parts.push(`${pollenLevel} pollen`);
+  if (pollenLevel) {
+    const low = String(pollenLevel).toLowerCase();
+    if (!(skipFlaggedPollen && (low === 'high' || low === 'very high'))) {
+      parts.push(`${pollenLevel} pollen`);
+    }
+  }
   return parts;
 }
 
@@ -104,6 +143,7 @@ export async function renderLogView(container, { user, param, query, navigate })
   let switches = [];
   let existing = null;
   let latestEntry = null;
+  let flareRecovery = null;
   let summaryMeds = [];
   let healthStatus = { connected: false };
   let weatherPreview = null;
@@ -121,6 +161,7 @@ export async function renderLogView(container, { user, param, query, navigate })
     switches = (swRes && swRes.switches) || [];
     existing = entRes ? entRes.entry : null;
     latestEntry = sumRes && sumRes.latest_entry ? sumRes.latest_entry : null;
+    flareRecovery = sumRes && sumRes.flare_recovery ? sumRes.flare_recovery : null;
     summaryMeds = (sumRes && sumRes.medications) || [];
     healthStatus = hsRes || healthStatus;
     weatherPreview = wpRes;
@@ -182,11 +223,13 @@ export async function renderLogView(container, { user, param, query, navigate })
       }
       const snap = weatherPreview && weatherPreview.snapshot;
       if (snap) {
-        const parts = formatWeatherParts(snap.temp_c, snap.humidity, snap.summary, snap.aqi, snap.pollen_level);
+        const flags = buildWeatherFlags(snap.humidity, snap.aqi, snap.pollen_level);
+        const parts = formatWeatherParts(snap.temp_c, snap.humidity, snap.summary, snap.aqi, snap.pollen_level, true);
         weatherSlot.appendChild(el('div', { class: 'weather-strip' },
           el('div', { class: 'weather-strip-text' },
             el('strong', {}, 'Auto-added to this log · '),
-            `${user.weather_city} · ${parts.join(' · ')}`
+            `${user.weather_city} · ${parts.join(' · ')}`,
+            ...flags.map((f) => el('span', { class: `weather-flag ${f.tone}` }, f.label))
           ),
           el('button', {
             type: 'button',
@@ -403,6 +446,21 @@ export async function renderLogView(container, { user, param, query, navigate })
     return parts.join(' · ') || 'Saved entries ready to continue.';
   };
 
+  let activeRecognition = null;
+  const stopVoiceInput = () => {
+    if (activeRecognition) {
+      try { activeRecognition.stop(); } catch { /* ignore */ }
+      activeRecognition = null;
+    }
+  };
+  const onSaveShortcut = (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      const modalRoot = document.getElementById('modal-root');
+      if (modalRoot && !modalRoot.hidden) return;
+      e.preventDefault();
+      if (!saveBtn.disabled) saveBtn.click();
+    }
+  };
   const onBeforeUnload = (e) => {
     if (isDirty) {
       e.preventDefault();
@@ -410,9 +468,12 @@ export async function renderLogView(container, { user, param, query, navigate })
     }
   };
   const cleanupUnload = () => {
+    stopVoiceInput();
+    document.removeEventListener('keydown', onSaveShortcut);
     window.removeEventListener('beforeunload', onBeforeUnload);
     window.removeEventListener('hashchange', cleanupUnload);
   };
+  document.addEventListener('keydown', onSaveShortcut);
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('hashchange', cleanupUnload);
 
@@ -428,19 +489,60 @@ export async function renderLogView(container, { user, param, query, navigate })
     ));
   }
 
-  // "Logged today" status pill
+  // "Logged today" status pill with 1-tap +1 Moisturized
   if (!isEditing && !backfillDate && latestEntry && latestEntry.local_date === toLocalDateInput(new Date())) {
-    container.appendChild(el('div', { class: 'today-pill' },
-      el('span', {}, `Logged today at ${formatTime(latestEntry.logged_at)}`),
-      el('button', {
-        type: 'button',
-        class: 'btn btn-ghost btn-sm',
-        style: { padding: '2px 8px', minHeight: '26px', fontSize: '12px' },
-        onclick: () => {
-          cleanupUnload();
-          navigate(`#log/${encodeURIComponent(latestEntry.id)}`);
+    const todayStatusText = el('span', {}, '');
+    const updateTodayStatus = () => {
+      const mc = Number(latestEntry.moisturizer_count) || 0;
+      todayStatusText.textContent = `Logged today at ${formatTime(latestEntry.logged_at)}${mc > 0 ? ` · ${mc}× moisturized` : ''}`;
+    };
+    updateTodayStatus();
+
+    const plusMoistBtn = el('button', {
+      type: 'button',
+      class: 'btn btn-sm',
+      style: { padding: '2px 9px', minHeight: '26px', fontSize: '12px' },
+      onclick: async () => {
+        plusMoistBtn.disabled = true;
+        try {
+          const res = await api.post(`/api/entries/${encodeURIComponent(latestEntry.id)}/moisturize`, { delta: 1 });
+          latestEntry.moisturizer_count = res.entry.moisturizer_count;
+          updateTodayStatus();
+          toast(`Moisturized ${latestEntry.moisturizer_count}× today`, 'success', {
+            actionLabel: 'Undo',
+            onAction: async () => {
+              try {
+                const undoRes = await api.post(`/api/entries/${encodeURIComponent(latestEntry.id)}/moisturize`, { delta: -1 });
+                latestEntry.moisturizer_count = undoRes.entry.moisturizer_count;
+                updateTodayStatus();
+                toast(`Updated to ${latestEntry.moisturizer_count}× today`);
+              } catch (undoErr) {
+                toast(undoErr.message, 'error');
+              }
+            }
+          });
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          plusMoistBtn.disabled = false;
         }
-      }, 'Edit')
+      }
+    }, '+1 Moisturized');
+
+    container.appendChild(el('div', { class: 'today-pill', style: { flexWrap: 'wrap', gap: '6px' } },
+      todayStatusText,
+      el('div', { class: 'row', style: { gap: '4px' } },
+        plusMoistBtn,
+        el('button', {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm',
+          style: { padding: '2px 8px', minHeight: '26px', fontSize: '12px' },
+          onclick: () => {
+            cleanupUnload();
+            navigate(`#log/${encodeURIComponent(latestEntry.id)}`);
+          }
+        }, 'Edit')
+      )
     ));
   }
 
@@ -665,9 +767,77 @@ export async function renderLogView(container, { user, param, query, navigate })
   });
   notesArea.value = state.notes;
 
+  const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let micBtn = null;
+  if (SpeechRecognitionCtor) {
+    let listening = false;
+    const setMicUI = (on) => {
+      listening = on;
+      micBtn.classList.toggle('listening', on);
+      micBtn.textContent = on ? 'Stop dictation' : 'Dictate';
+      micBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    micBtn = el('button', {
+      type: 'button',
+      class: 'btn btn-ghost btn-sm btn-mic',
+      title: 'Speak your note instead of typing',
+      'aria-pressed': 'false',
+      onclick: () => {
+        if (listening && activeRecognition) {
+          stopVoiceInput();
+          setMicUI(false);
+          return;
+        }
+        try {
+          const rec = new SpeechRecognitionCtor();
+          rec.continuous = true;
+          rec.interimResults = false;
+          rec.lang = navigator.language || 'en-US';
+          rec.onresult = (event) => {
+            const chunks = [];
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              if (event.results[i].isFinal && event.results[i][0]) {
+                const txt = String(event.results[i][0].transcript || '').trim();
+                if (txt) chunks.push(txt);
+              }
+            }
+            if (chunks.length > 0) {
+              const added = chunks.join(' ');
+              const sep = notesArea.value && !/\s$/.test(notesArea.value) ? ' ' : '';
+              notesArea.value = notesArea.value + sep + added;
+              state.notes = notesArea.value;
+              notesArea.style.height = 'auto';
+              notesArea.style.height = `${Math.min(notesArea.scrollHeight, 320)}px`;
+              scheduleDraftSave();
+            }
+          };
+          rec.onerror = (ev) => {
+            if (ev && ev.error !== 'no-speech' && ev.error !== 'aborted') {
+              toast('Voice dictation stopped — check microphone permission.', 'error');
+            }
+          };
+          rec.onend = () => {
+            if (activeRecognition === rec) activeRecognition = null;
+            setMicUI(false);
+          };
+          activeRecognition = rec;
+          setMicUI(true);
+          rec.start();
+        } catch {
+          activeRecognition = null;
+          setMicUI(false);
+          toast('Voice dictation is not available in this browser.', 'error');
+        }
+      }
+    }, 'Dictate');
+  }
+
   const notesCard = el('div', { class: 'card stack' },
     el('div', { class: 'field' },
-      el('label', {}, 'Quick notes (optional)'),
+      el('div', { class: 'row-between', style: { gap: '8px' } },
+        el('label', { style: { margin: '0' } }, 'Quick notes (optional)'),
+        micBtn
+      ),
       notesArea
     )
   );
@@ -678,6 +848,21 @@ export async function renderLogView(container, { user, param, query, navigate })
     class: 'card-muted',
     style: { fontWeight: '600', fontSize: '12.5px' }
   }, skinSeverityLabel(state.skinScore));
+
+  const flareHistoryNote = el('div', { class: 'flare-history-note', hidden: true });
+  const updateFlareHistoryNote = () => {
+    if (state.skinScore !== null && state.skinScore >= 7 && flareRecovery && flareRecovery.resolved_flares > 0) {
+      const n = flareRecovery.resolved_flares;
+      const d = Math.max(1, Math.round(flareRecovery.typical_days));
+      const dWord = d === 1 ? 'day' : 'days';
+      flareHistoryNote.textContent = n === 1
+        ? `From your history: your last flare eased back down within ~${d} ${dWord}.`
+        : `From your history: your last ${n} flares typically eased back down within ~${d} ${dWord}.`;
+      flareHistoryNote.hidden = false;
+    } else {
+      flareHistoryNote.hidden = true;
+    }
+  };
 
   const renderSkinScore = () => {
     clear(scoreGrid);
@@ -693,6 +878,7 @@ export async function renderLogView(container, { user, param, query, navigate })
       }, String(i));
       scoreGrid.appendChild(btn);
     }
+    updateFlareHistoryNote();
   };
   renderSkinScore();
 
@@ -858,6 +1044,7 @@ export async function renderLogView(container, { user, param, query, navigate })
       )
     ),
     scoreGrid,
+    flareHistoryNote,
     el('hr', { class: 'divider', style: { margin: '6px 0' } }),
     buildChipPicker('Affected body areas', state.bodyAreas, suggestions.body_areas, 'Add body area…', false, 'body_area')
   );
@@ -1423,7 +1610,16 @@ export async function renderLogView(container, { user, param, query, navigate })
     clear(photoGrid);
     state.existingPhotos.forEach((p, idx) => {
       photoGrid.appendChild(el('div', { class: 'photo-thumb-wrap' },
-        el('img', { src: p.url, alt: p.filename, onclick: () => openLightbox(p.url, p.caption || p.filename) }),
+        el('img', {
+          src: p.url, alt: p.filename,
+          onclick: (ev) => {
+            if (getPhotoBlurPref() && !ev.currentTarget.classList.contains('unblurred')) {
+              ev.currentTarget.classList.add('unblurred');
+              return;
+            }
+            openLightbox(p.url, p.caption || p.filename);
+          }
+        }),
         el('button', {
           type: 'button', class: 'photo-rm-btn', title: 'Remove photo',
           onclick: async () => {
@@ -1519,6 +1715,7 @@ export async function renderLogView(container, { user, param, query, navigate })
     type: 'button',
     class: 'btn btn-primary btn-block',
     onclick: async () => {
+      stopVoiceInput();
       pendingChipFlushers.forEach((fn) => fn());
       if (!isEditing && !hasAnyEntryData()) {
         toast('Add at least one thing (a score, note, feeling, trigger, or photo) before saving.', 'info');
@@ -1561,7 +1758,8 @@ export async function renderLogView(container, { user, param, query, navigate })
         }
         state.pendingFiles = [];
 
-        toast(isEditing ? 'Entry updated' : 'Entry saved!', 'success');
+        const tInfo = saveSuccessToast(isEditing, state);
+        toast(tInfo.message, tInfo.type, tInfo.opts);
         clearDraft();
         cleanupUnload();
         navigate('#history');

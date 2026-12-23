@@ -568,3 +568,96 @@ func TestMinimalEntryBackfillAndLateEdit(t *testing.T) {
 		t.Fatalf("expected cleared fields and moved date %s, got %+v", movedDate, updated)
 	}
 }
+
+func TestThemeAutoIncrementMoisturizerAndFlareRecovery(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	user1, err := st.AuthorizeAndUpsertOAuthUser(ctx, store.OAuthIdentity{
+		GoogleSub: "sub-ux-1",
+		Email:     "ux1@example.com",
+		Name:      "UX User",
+	}, "", map[string]bool{"ux1@example.com": true})
+	if err != nil {
+		t.Fatalf("create user1: %v", err)
+	}
+	user2, err := st.AuthorizeAndUpsertOAuthUser(ctx, store.OAuthIdentity{
+		GoogleSub: "sub-ux-2",
+		Email:     "ux2@example.com",
+		Name:      "Other User",
+	}, "", map[string]bool{"ux2@example.com": true})
+	if err != nil {
+		t.Fatalf("create user2: %v", err)
+	}
+
+	// Theme 'auto' allowed, invalid rejected.
+	updatedUser, err := st.UpdateUserTheme(ctx, user1.ID, "auto")
+	if err != nil || updatedUser.Theme != "auto" {
+		t.Fatalf("expected theme=auto, got user=%+v err=%v", updatedUser, err)
+	}
+	if _, err := st.UpdateUserTheme(ctx, user1.ID, "purple"); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for invalid theme, got %v", err)
+	}
+
+	// Increment moisturizer: +1, -1, floor at 0, cap at 99, wrong-user ErrNotFound.
+	today := time.Now().UTC().Format("2006-01-02")
+	entry, err := st.CreateEntry(ctx, user1.ID, store.EntryInput{LocalDate: today, MoisturizerCount: 0})
+	if err != nil {
+		t.Fatalf("create entry: %v", err)
+	}
+	if e, err := st.IncrementEntryMoisturizer(ctx, user1.ID, entry.ID, -1); err != nil || e.MoisturizerCount != 0 {
+		t.Fatalf("expected floor at 0, got %+v err=%v", e, err)
+	}
+	if e, err := st.IncrementEntryMoisturizer(ctx, user1.ID, entry.ID, 0); err != nil || e.MoisturizerCount != 1 {
+		t.Fatalf("expected default delta=1 -> count=1, got %+v err=%v", e, err)
+	}
+	if _, err := st.IncrementEntryMoisturizer(ctx, user2.ID, entry.ID, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for wrong user, got %v", err)
+	}
+	if _, err := st.IncrementEntryMoisturizer(ctx, user1.ID, entry.ID, 5); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for delta=5, got %v", err)
+	}
+	if _, err := st.UpdateEntry(ctx, user1.ID, entry.ID, store.EntryInput{LocalDate: today, MoisturizerCount: 99}); err != nil {
+		t.Fatalf("set count=99: %v", err)
+	}
+	if e, err := st.IncrementEntryMoisturizer(ctx, user1.ID, entry.ID, 1); err != nil || e.MoisturizerCount != 99 {
+		t.Fatalf("expected cap at 99, got %+v err=%v", e, err)
+	}
+
+	// Flare recovery stats: 2 resolved flares (3d, 5d) and 1 ongoing flare ignored.
+	addDay := func(daysAgo, score int) {
+		d := time.Now().UTC().AddDate(0, 0, -daysAgo).Format("2006-01-02")
+		if _, err := st.CreateEntry(ctx, user1.ID, store.EntryInput{
+			LoggedAt:  d + "T12:00:00Z",
+			LocalDate: d,
+			SkinScore: intPtr(score),
+		}); err != nil {
+			t.Fatalf("add day -%d: %v", daysAgo, err)
+		}
+	}
+	// Resolved flare 1: daysAgo 30 (8) -> 29 (7) -> 27 (3) => duration 3 days, peak 8
+	addDay(30, 8)
+	addDay(29, 7)
+	addDay(27, 3)
+	// Resolved flare 2: daysAgo 15 (9) -> 13 (8) -> 10 (4) => duration 5 days, peak 9
+	addDay(15, 9)
+	addDay(13, 8)
+	addDay(10, 4)
+	// Ongoing flare: daysAgo 1 (8) -> today (8), not yet settled
+	addDay(1, 8)
+	addDay(0, 8)
+
+	sum, err := st.GetPeriodSummary(ctx, user1.ID, 14)
+	if err != nil {
+		t.Fatalf("get period summary: %v", err)
+	}
+	if sum.FlareRecovery == nil {
+		t.Fatalf("expected FlareRecovery to be populated")
+	}
+	if sum.FlareRecovery.ResolvedFlares != 2 {
+		t.Fatalf("expected 2 resolved flares, got %+v", sum.FlareRecovery)
+	}
+	if sum.FlareRecovery.LastFlareDays != 5 || sum.FlareRecovery.TypicalDays != 4 || sum.FlareRecovery.LastFlarePeak != 9 {
+		t.Fatalf("unexpected recovery stats: %+v", sum.FlareRecovery)
+	}
+}

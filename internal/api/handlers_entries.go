@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -229,6 +231,29 @@ func (s *Server) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleIncrementMoisturizer(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	entryID := r.PathValue("id")
+	var body struct {
+		Delta int `json:"delta"`
+	}
+	if r.Body != nil {
+		if err := decodeJSON(w, r, 4<<10, &body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+			return
+		}
+	}
+	if body.Delta == 0 {
+		body.Delta = 1
+	}
+	entry, err := s.store.IncrementEntryMoisturizer(r.Context(), u.ID, entryID, body.Delta)
+	if err != nil {
+		handleStoreErr(w, err, "increment entry moisturizer")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
 }
 
 func (s *Server) handleSetEntrySwitch(w http.ResponseWriter, r *http.Request) {
