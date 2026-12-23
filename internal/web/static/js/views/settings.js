@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { el, clear, toast, confirmDialog, applyTheme } from '../dom.js';
-import { applySceneryPref, getMoonPhaseInfo } from '../scenery.js';
+import { applySceneryPref, getMoonPhaseInfo, getActiveScenes, rerollScenery } from '../scenery.js';
 
 export async function renderSettingsView(container, { user, onLoggedOut }) {
   container.appendChild(el('div', { class: 'page-header' },
@@ -68,6 +68,10 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
 
   const sceneryEnabled = localStorage.getItem('dermlog-scenery') !== 'off';
   const moonInfo = getMoonPhaseInfo(new Date());
+  const activeScenes = getActiveScenes();
+  const sceneryDesc = el('div', { class: 'card-muted' },
+    `Now showing: ${activeScenes.day.title} (Day) · ${activeScenes.night.title} (Night) · Moon: ${moonInfo.name}.`
+  );
   const sceneryBtn = el('button', {
     type: 'button', class: 'btn btn-sm',
     onclick: () => {
@@ -76,6 +80,18 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
       sceneryBtn.textContent = next ? 'Turn Off' : 'Turn On';
     }
   }, sceneryEnabled ? 'Turn Off' : 'Turn On');
+  const shuffleSceneBtn = el('button', {
+    type: 'button', class: 'btn btn-sm',
+    onclick: () => {
+      const nextScenes = rerollScenery();
+      if (document.documentElement.getAttribute('data-scenery') === 'off') {
+        applySceneryPref(true);
+        sceneryBtn.textContent = 'Turn Off';
+      }
+      sceneryDesc.textContent = `Now showing: ${nextScenes.day.title} (Day) · ${nextScenes.night.title} (Night) · Moon: ${moonInfo.name}.`;
+      toast(`New scene: ${document.documentElement.getAttribute('data-theme') === 'dark' ? nextScenes.night.title : nextScenes.day.title}!`, 'success');
+    }
+  }, 'New Surprise');
 
   const appearanceCard = el('div', { class: 'card stack' },
     el('div', { class: 'row-between' },
@@ -86,12 +102,15 @@ export async function renderSettingsView(container, { user, onLoggedOut }) {
       themeBtn
     ),
     el('hr', { class: 'divider', style: { margin: '4px 0' } }),
-    el('div', { class: 'row-between' },
-      el('div', {},
+    el('div', { class: 'row-between', style: { flexWrap: 'wrap', gap: '8px' } },
+      el('div', { style: { flex: '1', minWidth: '180px' } },
         el('div', { style: { fontWeight: '700' } }, 'Scenic Background'),
-        el('div', { class: 'card-muted' }, `Woodland sky, deer, and tonight’s moon (${moonInfo.name}).`)
+        sceneryDesc
       ),
-      sceneryBtn
+      el('div', { class: 'row', style: { gap: '6px' } },
+        shuffleSceneBtn,
+        sceneryBtn
+      )
     ),
     el('hr', { class: 'divider', style: { margin: '4px 0' } }),
     el('div', { class: 'row-between' },

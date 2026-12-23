@@ -497,3 +497,74 @@ func TestMultiMoodNormalizationAndFilter(t *testing.T) {
 		t.Fatalf("expected Tired restored to moods, got %+v", sugRestored.Moods)
 	}
 }
+
+func TestMinimalEntryBackfillAndLateEdit(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	user, err := st.AuthorizeAndUpsertOAuthUser(ctx, store.OAuthIdentity{
+		GoogleSub: "sub-min-1",
+		Email:     "min@example.com",
+		Name:      "Min User",
+	}, "", map[string]bool{"min@example.com": true})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	sw, err := st.CreateSwitch(ctx, user.ID, store.SwitchInput{Name: "Wool"})
+	if err != nil {
+		t.Fatalf("create switch: %v", err)
+	}
+
+	boolPtr := func(v bool) *bool { return &v }
+
+	// 1. Minimal single-field entries all succeed with zero other fields.
+	cases := []store.EntryInput{
+		{LocalDate: "2026-12-20", Notes: "Just a quick note"},
+		{LocalDate: "2026-12-20", SkinScore: intPtr(2)},
+		{LocalDate: "2026-12-20", Mood: "Calm"},
+		{LocalDate: "2026-12-20", Switches: map[string]int{sw.ID: 1}},
+	}
+	for i, c := range cases {
+		if _, err := st.CreateEntry(ctx, user.ID, c); err != nil {
+			t.Fatalf("minimal entry case %d failed: %v", i, err)
+		}
+	}
+
+	// 2. Backfill an entry dated 45 days ago.
+	oldDate := time.Now().UTC().AddDate(0, 0, -45).Format("2006-01-02")
+	oldTime := oldDate + "T08:30:00Z"
+	oldEntry, err := st.CreateEntry(ctx, user.ID, store.EntryInput{
+		LoggedAt:      oldTime,
+		LocalDate:     oldDate,
+		SkinScore:     intPtr(7),
+		SleepHours:    floatPtr(5.5),
+		WokeUpItching: boolPtr(true),
+		Mood:          "Tired",
+		Notes:         "Logged weeks later",
+	})
+	if err != nil {
+		t.Fatalf("backfill 45d-ago entry: %v", err)
+	}
+	if oldEntry.LocalDate != oldDate {
+		t.Fatalf("expected backfilled local_date %s, got %s", oldDate, oldEntry.LocalDate)
+	}
+
+	// 3. Edit that old entry days later: change date, update notes, and clear optional fields back to nil/empty.
+	movedDate := time.Now().UTC().AddDate(0, 0, -44).Format("2006-01-02")
+	updated, err := st.UpdateEntry(ctx, user.ID, oldEntry.ID, store.EntryInput{
+		LoggedAt:      movedDate + "T21:00:00Z",
+		LocalDate:     movedDate,
+		SkinScore:     nil,
+		SleepHours:    nil,
+		WokeUpItching: nil,
+		Mood:          "",
+		Notes:         "Updated date & cleared scores",
+	})
+	if err != nil {
+		t.Fatalf("late update old entry: %v", err)
+	}
+	if updated.LocalDate != movedDate || updated.SkinScore != nil || updated.SleepHours != nil || updated.WokeUpItching != nil || updated.Mood != "" {
+		t.Fatalf("expected cleared fields and moved date %s, got %+v", movedDate, updated)
+	}
+}

@@ -130,6 +130,15 @@ a { color: var(--primary); }
   width: 96px;
   height: 96px;
 }
+@media (max-width: 1180px) {
+  .scenery-moon {
+    left: auto;
+    right: 20px;
+    top: 12px;
+    width: 78px;
+    height: 78px;
+  }
+}
 .scenery-sun {
   position: absolute;
   top: 14px;
@@ -159,6 +168,39 @@ a { color: var(--primary); }
   width: 100%;
   height: 228px;
 }
+.scenery-aurora {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 360px;
+}
+.scenery-sky-left {
+  position: absolute;
+  top: 118px;
+  left: 12px;
+  width: 156px;
+  height: 220px;
+}
+.scenery-sky-right {
+  position: absolute;
+  top: 136px;
+  right: 12px;
+  width: 170px;
+  height: 240px;
+}
+.scenery-rudolph-wrap {
+  top: 62px;
+  right: 10px;
+  width: 224px;
+  height: 156px;
+}
+.scenery-balloon-wrap {
+  top: 132px;
+  right: 8px;
+  width: 162px;
+  height: 224px;
+}
 
 /* GPU-only subtle ambient motion (opacity & transform only) */
 .star-a { animation: starTwinkle 4.4s ease-in-out infinite; }
@@ -169,6 +211,19 @@ a { color: var(--primary); }
 .sun-pulse { transform-box: fill-box; transform-origin: center; animation: sunPulse 7s ease-in-out infinite; }
 .deer-sleeping { transform-box: fill-box; transform-origin: center bottom; animation: deerBreathe 5.6s ease-in-out infinite; }
 .deer-graze-head { transform-box: fill-box; transform-origin: 12% 16%; animation: deerGraze 6.8s ease-in-out infinite; }
+.balloon-float { transform-box: fill-box; transform-origin: center; animation: balloonFloat 8.5s ease-in-out infinite; }
+.balloon-float-slow { transform-box: fill-box; transform-origin: center; animation: balloonFloat 11s ease-in-out 1.6s infinite; }
+.lantern-float-a { transform-box: fill-box; transform-origin: center; animation: lanternFloat 9s ease-in-out infinite; }
+.lantern-float-b { transform-box: fill-box; transform-origin: center; animation: lanternFloat 11.5s ease-in-out 2s infinite; }
+.lantern-float-c { transform-box: fill-box; transform-origin: center; animation: lanternFloat 10.2s ease-in-out 4s infinite; }
+.butterfly-flutter { transform-box: fill-box; transform-origin: center; animation: butterflyFlutter 2.2s ease-in-out infinite; }
+.rudolph-nose { transform-box: fill-box; transform-origin: center; animation: rudolphNosePulse 2.4s ease-in-out infinite; }
+.sleigh-glide { transform-box: fill-box; transform-origin: center; animation: sleighGlide 6.4s ease-in-out infinite; }
+.aurora-wave-a { transform-box: fill-box; transform-origin: center; animation: auroraWave 16s ease-in-out infinite; }
+.aurora-wave-b { transform-box: fill-box; transform-origin: center; animation: auroraWave 21s ease-in-out 2s infinite reverse; }
+.boat-bob { transform-box: fill-box; transform-origin: center bottom; animation: boatBob 4.2s ease-in-out infinite; }
+.shooting-star-a { animation: shootingStar 7s ease-in-out infinite; }
+.shooting-star-b { animation: shootingStar 9.5s ease-in-out 3.2s infinite; }
 
 @keyframes starTwinkle {
   0%, 100% { opacity: 0.35; }
@@ -190,6 +245,41 @@ a { color: var(--primary); }
   0%, 100% { transform: rotate(0deg); }
   50% { transform: rotate(2.4deg); }
 }
+@keyframes balloonFloat {
+  0%, 100% { transform: translateY(0px) rotate(-1deg); }
+  50% { transform: translateY(-10px) rotate(1.2deg); }
+}
+@keyframes lanternFloat {
+  0%, 100% { transform: translateY(0px); opacity: 0.86; }
+  50% { transform: translateY(-12px); opacity: 1; }
+}
+@keyframes butterflyFlutter {
+  0%, 100% { transform: translateY(0px) scaleX(1); }
+  25% { transform: translateY(-3px) scaleX(0.62); }
+  50% { transform: translateY(-5px) scaleX(1); }
+  75% { transform: translateY(-2px) scaleX(0.68); }
+}
+@keyframes rudolphNosePulse {
+  0%, 100% { opacity: 0.82; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+@keyframes sleighGlide {
+  0%, 100% { transform: translate(0px, 0px); }
+  50% { transform: translate(-8px, -5px); }
+}
+@keyframes auroraWave {
+  0%, 100% { transform: translateX(0px) scaleY(1); opacity: 0.78; }
+  50% { transform: translateX(18px) scaleY(1.08); opacity: 1; }
+}
+@keyframes boatBob {
+  0%, 100% { transform: translateY(0px) rotate(-1.5deg); }
+  50% { transform: translateY(-2.5px) rotate(1.8deg); }
+}
+@keyframes shootingStar {
+  0%, 72%, 100% { opacity: 0; transform: translate(-10px, -6px); }
+  78% { opacity: 0.9; }
+  88% { opacity: 0; transform: translate(12px, 6px); }
+}
 
 @media (max-width: 767px) {
   .scenery-moon {
@@ -208,6 +298,15 @@ a { color: var(--primary); }
   }
   .scenery-clouds { opacity: 0.55; }
   .scenery-stars { opacity: 0.72; }
+  .scenery-sky-left, .scenery-sky-right {
+    opacity: 0.55;
+    transform: scale(0.58);
+    transform-origin: top right;
+  }
+  .scenery-sky-left { transform-origin: top left; }
+  .scenery-rudolph-wrap { top: calc(2px + env(safe-area-inset-top)); right: -8px; opacity: 0.72; }
+  .scenery-balloon-wrap { top: 44px; right: -10px; opacity: 0.65; }
+  .scenery-aurora { height: 180px; opacity: 0.7; }
   .scenery-forest {
     bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) - 10px);
     height: 92px;
@@ -1211,6 +1310,24 @@ details.card-details > .details-body {
 .weather-strip-text {
   min-width: 0;
   flex: 1;
+}
+
+/* Top Date & Time bar on Log */
+.datetime-slot:empty { display: none; }
+.datetime-bar {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.datetime-summary-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.datetime-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  gap: 8px;
 }
 
 /* Monthly color heatmap calendar */

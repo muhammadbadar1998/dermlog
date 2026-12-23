@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import {
   el, clear, toast, openModal, openLightbox,
-  toLocalDateInput, toLocalTimeInput, combineLocalDateTime, formatTime
+  toLocalDateInput, toLocalTimeInput, combineLocalDateTime, formatTime, formatFriendlyDate
 } from '../dom.js';
 
 const MOODS = ['Calm', 'Good', 'Okay', 'Tired', 'Stressed', 'Frustrated'];
@@ -61,22 +61,41 @@ function formatWeatherParts(tempC, humidity, summary, aqi, pollenLevel) {
   return parts;
 }
 
+function formatTime12(hm) {
+  if (!hm || !hm.includes(':')) return hm || '';
+  const [hStr, mStr] = hm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return hm;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+function dateOffsetYMD(daysOffset) {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + daysOffset);
+  return toLocalDateInput(dt);
+}
+
 export async function renderLogView(container, { user, param, query, navigate }) {
   const editingId = param || '';
   const isEditing = Boolean(editingId);
   const queryDate = (!isEditing && query && query.get('date')) || '';
   const backfillDate = /^\d{4}-\d{2}-\d{2}$/.test(queryDate) ? queryDate : '';
 
+  const pageSubtitleEl = el('p', { class: 'page-subtitle' }, 'Everything is optional — tap any one thing and save.');
   container.appendChild(el('div', { class: 'page-header' },
     el('div', {},
       el('h1', { class: 'page-title' }, isEditing ? 'Edit Log Entry' : 'Log Your Day'),
-      el('p', { class: 'page-subtitle' }, 'Everything is optional — tap what matters and save.')
+      pageSubtitleEl
     ),
     isEditing ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => navigate('#history') }, 'Back to History') : null
   ));
 
   const weatherSlot = el('div', { class: 'weather-slot' });
-  container.appendChild(weatherSlot);
+  const dateTimeSlot = el('div', { class: 'datetime-slot' });
+  container.append(weatherSlot, dateTimeSlot);
 
   const loading = el('div', { class: 'card card-muted' }, 'Loading form…');
   container.appendChild(loading);
@@ -398,6 +417,9 @@ export async function renderLogView(container, { user, param, query, navigate })
   window.addEventListener('hashchange', cleanupUnload);
 
   renderWeatherSlot();
+  if (isEditing && existing) {
+    pageSubtitleEl.textContent = `Editing entry from ${formatFriendlyDate(existing.local_date)} — update or clear any field anytime.`;
+  }
 
   // "Backfilling log" pill when opened from calendar empty day
   if (!isEditing && backfillDate) {
@@ -509,7 +531,7 @@ export async function renderLogView(container, { user, param, query, navigate })
                 switches: base.switches || {},
                 source: 'manual'
               });
-              toast('Logged calm day!', 'success');
+              toast(state.localDate === toLocalDateInput(new Date()) ? 'Logged calm day!' : `Logged calm day for ${state.localDate}!`, 'success');
               clearDraft();
               cleanupUnload();
               navigate('#history');
@@ -541,18 +563,97 @@ export async function renderLogView(container, { user, param, query, navigate })
     container.appendChild(quickBar);
   }
 
-  // --- Free text & timestamp card ---
+  // --- Top Date & Time bar (easy backfill & editing past dates) ---
   const dateInput = el('input', {
     type: 'date', class: 'input', value: state.localDate,
     onchange: () => {
-      state.localDate = dateInput.value;
+      if (dateInput.value) state.localDate = dateInput.value;
+      updateDateTimeSummary();
       renderWeatherSlot();
+      scheduleDraftSave();
     }
   });
   const timeInput = el('input', {
     type: 'time', class: 'input', value: state.localTime,
-    onchange: () => { state.localTime = timeInput.value; }
+    onchange: () => {
+      if (timeInput.value) state.localTime = timeInput.value;
+      updateDateTimeSummary();
+      scheduleDraftSave();
+    }
   });
+  const dateTimeLabel = el('span', { class: 'datetime-summary-text' }, '');
+  const dateTimeToggleBtn = el('button', {
+    type: 'button',
+    class: 'btn btn-ghost btn-sm',
+    style: { padding: '3px 9px', minHeight: '28px', fontSize: '12px', flexShrink: '0' },
+    onclick: () => {
+      dateTimePanel.hidden = !dateTimePanel.hidden;
+      dateTimeToggleBtn.textContent = dateTimePanel.hidden ? 'Change date/time' : 'Done';
+    }
+  }, (isEditing || Boolean(backfillDate)) ? 'Done' : 'Change date/time');
+
+  const quickDatePills = [
+    ['Today', 0],
+    ['Yesterday', -1],
+    ['2 days ago', -2]
+  ].map(([label, offset]) => el('button', {
+    type: 'button',
+    class: 'chip',
+    dataset: { qdate: String(offset) },
+    onclick: () => {
+      state.localDate = dateOffsetYMD(offset);
+      dateInput.value = state.localDate;
+      updateDateTimeSummary();
+      renderWeatherSlot();
+      scheduleDraftSave();
+    }
+  }, label));
+
+  const quickTimePills = [
+    ['Morning (9:00)', '09:00'],
+    ['Afternoon (2:00)', '14:00'],
+    ['Evening (9:00)', '21:00']
+  ].map(([label, hm]) => el('button', {
+    type: 'button',
+    class: 'chip',
+    dataset: { qtime: hm },
+    onclick: () => {
+      state.localTime = hm;
+      timeInput.value = hm;
+      updateDateTimeSummary();
+      scheduleDraftSave();
+    }
+  }, label));
+
+  const updateDateTimeSummary = () => {
+    const prefix = isEditing ? 'Editing' : 'Logging for';
+    dateTimeLabel.textContent = `${prefix} ${formatFriendlyDate(state.localDate)} · ${formatTime12(state.localTime)}`;
+    quickDatePills.forEach((btn) => {
+      btn.classList.toggle('active', state.localDate === dateOffsetYMD(Number(btn.dataset.qdate)));
+    });
+    quickTimePills.forEach((btn) => {
+      btn.classList.toggle('active', state.localTime === btn.dataset.qtime);
+    });
+  };
+
+  const dateTimePanel = el('div', { class: 'datetime-panel stack', hidden: !(isEditing || Boolean(backfillDate)) },
+    el('div', { class: 'chip-list' }, ...quickDatePills),
+    el('div', { class: 'chip-list' }, ...quickTimePills),
+    el('div', { class: 'grid-2' },
+      el('div', { class: 'field' }, el('label', {}, 'Date'), dateInput),
+      el('div', { class: 'field' }, el('label', {}, 'Time'), timeInput)
+    )
+  );
+  const dateTimeBar = el('div', { class: 'datetime-bar card' },
+    el('div', { class: 'row-between', style: { gap: '8px', flexWrap: 'wrap' } },
+      dateTimeLabel,
+      dateTimeToggleBtn
+    ),
+    dateTimePanel
+  );
+  updateDateTimeSummary();
+  dateTimeSlot.appendChild(dateTimeBar);
+
   const notesArea = el('textarea', {
     class: 'textarea textarea-hero',
     placeholder: 'How did your skin feel today? What did you put on it, eat, drink, take, or notice?',
@@ -568,23 +669,6 @@ export async function renderLogView(container, { user, param, query, navigate })
     el('div', { class: 'field' },
       el('label', {}, 'Quick notes (optional)'),
       notesArea
-    )
-  );
-
-  const dateTimeSummary = el('summary', {}, `Date & Time · ${state.localDate} ${state.localTime}`);
-  const updateDateTimeSummary = () => {
-    dateTimeSummary.textContent = `Date & Time · ${state.localDate} ${state.localTime}`;
-  };
-  dateInput.addEventListener('change', updateDateTimeSummary);
-  timeInput.addEventListener('change', updateDateTimeSummary);
-
-  const dateTimeDetails = el('details', { class: 'card-details', open: isEditing || Boolean(backfillDate) },
-    dateTimeSummary,
-    el('div', { class: 'details-body' },
-      el('div', { class: 'grid-2' },
-        el('div', { class: 'field' }, el('label', {}, 'Date'), dateInput),
-        el('div', { class: 'field' }, el('label', {}, 'Time'), timeInput)
-      )
     )
   );
 
@@ -1407,12 +1491,39 @@ export async function renderLogView(container, { user, param, query, navigate })
     )
   );
 
+  const hasAnyEntryData = () => Boolean(
+    (state.notes && state.notes.trim()) ||
+    (state.skinScore !== null && state.skinScore !== undefined) ||
+    (state.itchScore !== null && state.itchScore !== undefined) ||
+    (state.rednessScore !== null && state.rednessScore !== undefined) ||
+    (state.drynessScore !== null && state.drynessScore !== undefined) ||
+    (Number(state.moisturizerCount) > 0) ||
+    (state.moisturizerNotes && state.moisturizerNotes.trim()) ||
+    (state.sleepHours !== '' && state.sleepHours !== null && state.sleepHours !== undefined) ||
+    (state.sleepQuality !== null && state.sleepQuality !== undefined) ||
+    (state.wokeUpItching !== null && state.wokeUpItching !== undefined) ||
+    (state.restingHR !== '' && state.restingHR !== null && state.restingHR !== undefined) ||
+    (state.hrvMs !== '' && state.hrvMs !== null && state.hrvMs !== undefined) ||
+    (state.cyclePhase && state.cyclePhase.trim()) ||
+    state.moods.size > 0 ||
+    state.bodyAreas.size > 0 ||
+    state.medications.size > 0 ||
+    state.substances.size > 0 ||
+    Object.keys(state.switches).length > 0 ||
+    state.existingPhotos.length > 0 ||
+    state.pendingFiles.length > 0
+  );
+
   // --- Save bar ---
   const saveBtn = el('button', {
     type: 'button',
     class: 'btn btn-primary btn-block',
     onclick: async () => {
       pendingChipFlushers.forEach((fn) => fn());
+      if (!isEditing && !hasAnyEntryData()) {
+        toast('Add at least one thing (a score, note, feeling, trigger, or photo) before saving.', 'info');
+        return;
+      }
       saveBtn.disabled = true;
       saveBtn.textContent = 'Saving…';
       const payload = {
@@ -1501,10 +1612,10 @@ export async function renderLogView(container, { user, param, query, navigate })
     renderTriggerSuggestions();
   };
 
-  container.append(severityCard, notesCard, routineCard, healthMetricsCard, switchesCard, detailScoresDetails, tagsDetails, photosDetails, dateTimeDetails, saveBar);
+  container.append(severityCard, notesCard, routineCard, healthMetricsCard, switchesCard, detailScoresDetails, tagsDetails, photosDetails, saveBar);
 
   // Auto-save drafts whenever the user interacts with any form control.
-  const formCards = [severityCard, notesCard, routineCard, healthMetricsCard, switchesCard, detailScoresDetails, tagsDetails, dateTimeDetails];
+  const formCards = [dateTimeBar, severityCard, notesCard, routineCard, healthMetricsCard, switchesCard, detailScoresDetails, tagsDetails];
   formCards.forEach((card) => {
     card.addEventListener('input', scheduleDraftSave);
     card.addEventListener('change', scheduleDraftSave);
