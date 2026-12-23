@@ -297,8 +297,8 @@ func TestMCPOAuth21FlowToolsAndIsolation(t *testing.T) {
 		t.Fatalf("tools/list failed: %d", stCode)
 	}
 	tools := toolsRes["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 7 {
-		t.Fatalf("expected 7 MCP tools, got %d", len(tools))
+	if len(tools) != 9 {
+		t.Fatalf("expected 9 MCP tools, got %d", len(tools))
 	}
 
 	// Create custom switch via MCP
@@ -329,6 +329,100 @@ func TestMCPOAuth21FlowToolsAndIsolation(t *testing.T) {
 	textOut := logRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(textOut, `"source":"agent"`) || !strings.Contains(textOut, `"Agent Filled"`) {
 		t.Fatalf("expected Agent Filled entry in tool output: %s", textOut)
+	}
+	var loggedPayload struct {
+		Entry struct {
+			ID string `json:"id"`
+		} `json:"entry"`
+	}
+	if err := json.Unmarshal([]byte(textOut), &loggedPayload); err != nil || loggedPayload.Entry.ID == "" {
+		t.Fatalf("parse logged entry id failed: %v %s", err, textOut)
+	}
+
+	// update_eczema_entry moves local_date and logged_at cleanly.
+	stCode, updRes := rpcCall(t, httpClient, srv.URL+"/mcp", aliceToken, "tools/call", 41, map[string]any{
+		"name": "update_eczema_entry",
+		"arguments": map[string]any{
+			"entry_id":   loggedPayload.Entry.ID,
+			"local_date": "2026-12-21",
+			"logged_at":  "2026-12-21T09:15:00Z",
+			"mood":       "Tired, Stressed",
+		},
+	})
+	if stCode != http.StatusOK {
+		t.Fatalf("update_eczema_entry failed: %d", stCode)
+	}
+	updText := updRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(updText, `"local_date":"2026-12-21"`) || !strings.Contains(updText, `"2026-12-21T09:15:00Z"`) {
+		t.Fatalf("expected updated local_date and logged_at: %s", updText)
+	}
+
+	// log_moisturizer increments existing date's entry and creates a new Agent Filled entry on an empty date.
+	stCode, mIncRes := rpcCall(t, httpClient, srv.URL+"/mcp", aliceToken, "tools/call", 42, map[string]any{
+		"name":      "log_moisturizer",
+		"arguments": map[string]any{"local_date": "2026-12-21"},
+	})
+	if stCode != http.StatusOK {
+		t.Fatalf("log_moisturizer increment failed: %d", stCode)
+	}
+	mIncText := mIncRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(mIncText, `"moisturizer_count":3`) {
+		t.Fatalf("expected moisturizer_count=3 on existing entry: %s", mIncText)
+	}
+
+	stCode, mNewRes := rpcCall(t, httpClient, srv.URL+"/mcp", aliceToken, "tools/call", 43, map[string]any{
+		"name":      "log_moisturizer",
+		"arguments": map[string]any{"local_date": "2026-12-22"},
+	})
+	if stCode != http.StatusOK {
+		t.Fatalf("log_moisturizer new entry failed: %d", stCode)
+	}
+	mNewText := mNewRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(mNewText, `"moisturizer_count":1`) || !strings.Contains(mNewText, `"Agent Filled"`) {
+		t.Fatalf("expected moisturizer_count=1 and Agent Filled on empty date: %s", mNewText)
+	}
+
+	// create_routine_change creates an experiment and surfaces it in get_user_context.
+	stCode, rcRes := rpcCall(t, httpClient, srv.URL+"/mcp", aliceToken, "tools/call", 44, map[string]any{
+		"name": "create_routine_change",
+		"arguments": map[string]any{
+			"title":      "Fragrance-free detergent",
+			"category":   "Routine",
+			"started_on": "2026-12-20",
+			"notes":      "Testing for 2 weeks",
+		},
+	})
+	if stCode != http.StatusOK {
+		t.Fatalf("create_routine_change failed: %d", stCode)
+	}
+	rcText := rcRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(rcText, `"created":true`) || !strings.Contains(rcText, `Fragrance-free detergent`) {
+		t.Fatalf("unexpected create_routine_change output: %s", rcText)
+	}
+
+	stCode, ctxRes := rpcCall(t, httpClient, srv.URL+"/mcp", aliceToken, "tools/call", 45, map[string]any{
+		"name":      "get_user_context",
+		"arguments": map[string]any{},
+	})
+	if stCode != http.StatusOK {
+		t.Fatalf("get_user_context failed: %d", stCode)
+	}
+	ctxText := ctxRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ctxText, `Fragrance-free detergent`) {
+		t.Fatalf("expected routine change in get_user_context: %s", ctxText)
+	}
+
+	// analyze_skin_situation supports mood filter cleanly.
+	stCode, moodRes := rpcCall(t, httpClient, srv.URL+"/mcp", aliceToken, "tools/call", 46, map[string]any{
+		"name":      "analyze_skin_situation",
+		"arguments": map[string]any{"mood": "Stressed"},
+	})
+	if stCode != http.StatusOK {
+		t.Fatalf("analyze_skin_situation mood filter failed: %d", stCode)
+	}
+	moodText := moodRes["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if moodRes["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("expected analyze_skin_situation mood filter to succeed: %s", moodText)
 	}
 
 	// 6. Cross-user isolation: Bob's personal token sees 0 entries!

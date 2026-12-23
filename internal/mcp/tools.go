@@ -14,7 +14,7 @@ func toolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "get_user_context",
-			"description": "Fetch the user's active custom switches, quick-pick suggestions (body areas, medications, substances, moisturizer notes), and 5 most recent journal entries.",
+			"description": "Fetch the user's active triggers (custom switches), quick-pick suggestions (body areas, medications, substances, moisturizer notes, feelings/moods), live weather/AQI/pollen snapshot (if configured), 14-day summary with medication streaks & flare recovery stats, routine changes/experiments, and 5 most recent journal entries.",
 			"inputSchema": map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},
@@ -22,7 +22,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "log_eczema_entry",
-			"description": "Create a new eczema journal entry on the user's behalf. Automatically tagged as 'Agent Filled' (source='agent'). Custom switches may be passed by switch ID or case-insensitive name.",
+			"description": "Create a new eczema journal entry on the user's behalf. Automatically tagged as 'Agent Filled' (source='agent'). Triggers (custom switches) may be passed by ID or case-insensitive name.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -47,7 +47,7 @@ func toolDefinitions() []map[string]any {
 					"body_areas":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"switches": map[string]any{
 						"type":                 "object",
-						"description":          "Map of switch ID or switch name to 1 (ON) or 0 (OFF).",
+						"description":          "Map of trigger (custom switch) ID or name to 1 (ON) or 0 (OFF).",
 						"additionalProperties": map[string]any{"type": "integer"},
 					},
 				},
@@ -55,12 +55,14 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "update_eczema_entry",
-			"description": "Update an existing journal entry by ID (merges only the fields you provide and preserves existing photos and unset fields).",
+			"description": "Update an existing journal entry by ID (merges only the fields you provide, can move local_date/logged_at, and preserves existing photos and unset fields).",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"entry_id"},
 				"properties": map[string]any{
 					"entry_id":          map[string]any{"type": "string"},
+					"local_date":        map[string]any{"type": "string", "description": "Optional YYYY-MM-DD local date to move the entry to."},
+					"logged_at":         map[string]any{"type": "string", "description": "Optional RFC3339 timestamp to update when the entry was logged."},
 					"notes":             map[string]any{"type": "string"},
 					"skin_score":        map[string]any{"type": "integer", "minimum": 1, "maximum": 10, "description": "Overall skin severity score: 1=clear/perfect, 10=severe flare."},
 					"itch_score":        map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
@@ -80,9 +82,35 @@ func toolDefinitions() []map[string]any {
 					"body_areas":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"switches": map[string]any{
 						"type":                 "object",
-						"description":          "Switch ID or name -> 1 (ON) or 0 (OFF) to merge onto the entry.",
+						"description":          "Trigger (custom switch) ID or name -> 1 (ON) or 0 (OFF) to merge onto the entry.",
 						"additionalProperties": map[string]any{"type": "integer"},
 					},
+				},
+			},
+		},
+		{
+			"name":        "log_moisturizer",
+			"description": "Quickly increment (or decrement with delta=-1) today's moisturizer count. If no entry exists for local_date and delta=1, creates a minimal 'Agent Filled' entry with live weather attached.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"local_date": map[string]any{"type": "string", "description": "Optional YYYY-MM-DD local date (defaults to today UTC)."},
+					"delta":      map[string]any{"type": "integer", "enum": []int{-1, 1}, "description": "Amount to adjust moisturizer_count by (defaults to 1)."},
+				},
+			},
+		},
+		{
+			"name":        "create_routine_change",
+			"description": "Log a new multi-day routine change or product trial (experiment) such as switching detergent, trying a humidifier, or pausing a cream.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"title"},
+				"properties": map[string]any{
+					"title":      map[string]any{"type": "string", "description": "Short name of the routine change (e.g. Fragrance-free detergent)."},
+					"category":   map[string]any{"type": "string", "description": "Optional category (e.g. Routine, Skincare, Environment, Diet, Medication)."},
+					"started_on": map[string]any{"type": "string", "description": "YYYY-MM-DD start date (defaults to today UTC if omitted)."},
+					"ended_on":   map[string]any{"type": "string", "description": "Optional YYYY-MM-DD end date."},
+					"notes":      map[string]any{"type": "string", "description": "Optional context notes."},
 				},
 			},
 		},
@@ -103,7 +131,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "create_custom_switch",
-			"description": "Create a new custom situation switch/toggle for the user (e.g., Dairy, Cold Shower, Alcohol).",
+			"description": "Create a new custom trigger (situation switch/toggle) for the user (e.g., Dairy, Cold Shower, Alcohol).",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"name"},
@@ -118,13 +146,13 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "analyze_skin_situation",
-			"description": "Compare skin outcomes on days matching custom switches and filters against baseline days, with optional lag_days (0=same day, 1=next day, 2=+2 days).",
+			"description": "Compare skin outcomes on days matching custom triggers (switches) and filters against baseline days, with optional lag_days (0=same day, 1=next day, 2=+2 days).",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"switch_filters": map[string]any{
 						"type":                 "object",
-						"description":          "Map of switch ID or name to 'on' or 'off'.",
+						"description":          "Map of trigger (custom switch) ID or name to 'on' or 'off'.",
 						"additionalProperties": map[string]any{"type": "string"},
 					},
 					"include_keyword_matches": map[string]any{"type": "boolean"},
@@ -137,6 +165,7 @@ func toolDefinitions() []map[string]any {
 					"medication":              map[string]any{"type": "string"},
 					"substance":               map[string]any{"type": "string"},
 					"body_area":               map[string]any{"type": "string"},
+					"mood":                    map[string]any{"type": "string", "description": "Optional feeling/mood tag to match (e.g. Stressed, Tired, Calm)."},
 					"keyword":                 map[string]any{"type": "string"},
 					"from_date":               map[string]any{"type": "string"},
 					"to_date":                 map[string]any{"type": "string"},
@@ -145,7 +174,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "get_switch_impact_ranking",
-			"description": "Rank all of the user's custom switches by their observed skin-score correlation.",
+			"description": "Rank all of the user's custom triggers (switches) by their observed skin-score correlation.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -179,7 +208,7 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 		}
 		summary14d, _ := s.store.GetPeriodSummary(ctx, user.ID, 14)
 		changes, _ := s.store.ListRoutineChanges(ctx, user.ID)
-		return mustJSON(map[string]any{
+		out := map[string]any{
 			"today_utc":       time.Now().UTC().Format("2006-01-02"),
 			"weather_city":    user.WeatherCity,
 			"switches":        switches,
@@ -187,7 +216,13 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			"recent_entries":  recent,
 			"summary_14d":     summary14d,
 			"routine_changes": changes,
-		}), false
+		}
+		if s.weather != nil && user.WeatherLat != nil && user.WeatherLon != nil {
+			if snap, err := s.weather.FetchCurrent(ctx, *user.WeatherLat, *user.WeatherLon); err == nil && snap != nil {
+				out["current_weather"] = snap
+			}
+		}
+		return mustJSON(out), false
 
 	case "log_eczema_entry":
 		var in store.EntryInput
@@ -232,6 +267,8 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 	case "update_eczema_entry":
 		var patch struct {
 			EntryID          string         `json:"entry_id"`
+			LocalDate        *string        `json:"local_date"`
+			LoggedAt         *string        `json:"logged_at"`
 			Notes            *string        `json:"notes"`
 			SkinScore        *int           `json:"skin_score"`
 			ItchScore        *int           `json:"itch_score"`
@@ -285,6 +322,12 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			BodyAreas:        existing.BodyAreas,
 			Switches:         existing.Switches,
 			Source:           existing.Source,
+		}
+		if patch.LocalDate != nil && strings.TrimSpace(*patch.LocalDate) != "" {
+			merged.LocalDate = strings.TrimSpace(*patch.LocalDate)
+		}
+		if patch.LoggedAt != nil && strings.TrimSpace(*patch.LoggedAt) != "" {
+			merged.LoggedAt = strings.TrimSpace(*patch.LoggedAt)
 		}
 		if patch.Notes != nil {
 			merged.Notes = *patch.Notes
@@ -352,6 +395,104 @@ func (s *Server) callTool(ctx context.Context, user *store.User, name string, ra
 			return "Failed to update entry: " + err.Error(), true
 		}
 		return mustJSON(map[string]any{"updated": true, "entry": updated}), false
+
+	case "log_moisturizer":
+		var args struct {
+			LocalDate string `json:"local_date"`
+			Delta     int    `json:"delta"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return "Invalid arguments: " + err.Error(), true
+		}
+		date := strings.TrimSpace(args.LocalDate)
+		if date == "" {
+			date = time.Now().UTC().Format("2006-01-02")
+		}
+		delta := args.Delta
+		if delta == 0 {
+			delta = 1
+		}
+		if delta < -1 || delta > 1 {
+			return "delta must be -1 or 1", true
+		}
+		existing, _, err := s.store.ListEntries(ctx, user.ID, store.EntryFilter{
+			FromDate: date,
+			ToDate:   date,
+			Limit:    1,
+		})
+		if err != nil {
+			return "Failed to look up entries: " + err.Error(), true
+		}
+		if len(existing) > 0 {
+			updated, err := s.store.IncrementEntryMoisturizer(ctx, user.ID, existing[0].ID, delta)
+			if err != nil {
+				return "Failed to update moisturizer count: " + err.Error(), true
+			}
+			return mustJSON(map[string]any{
+				"ok":                true,
+				"moisturizer_count": updated.MoisturizerCount,
+				"message":           fmt.Sprintf("Moisturized %d× on %s", updated.MoisturizerCount, date),
+				"entry":             updated,
+			}), false
+		}
+		if delta < 0 {
+			return mustJSON(map[string]any{
+				"ok":                true,
+				"moisturizer_count": 0,
+				"message":           "Moisturized 0×",
+			}), false
+		}
+		in := store.EntryInput{
+			LocalDate:        date,
+			MoisturizerCount: 1,
+			Source:           "agent",
+		}
+		if s.weather != nil && isCurrentLogDate(date) && user.WeatherLat != nil && user.WeatherLon != nil {
+			if snap, err := s.weather.FetchCurrent(ctx, *user.WeatherLat, *user.WeatherLon); err == nil && snap != nil {
+				t := snap.TempC
+				h := snap.Humidity
+				in.WeatherTempC = &t
+				in.WeatherHumidity = &h
+				in.WeatherSummary = snap.Summary
+				if snap.AQI != nil {
+					aqi := *snap.AQI
+					in.WeatherAQI = &aqi
+				}
+				in.WeatherPollenLevel = snap.PollenLevel
+				if snap.PollenMax != nil {
+					pm := *snap.PollenMax
+					in.WeatherPollenMax = &pm
+				}
+			}
+		}
+		created, err := s.store.CreateEntry(ctx, user.ID, in)
+		if err != nil {
+			return "Failed to create moisturizer entry: " + err.Error(), true
+		}
+		return mustJSON(map[string]any{
+			"ok":                true,
+			"tagged":            "Agent Filled",
+			"moisturizer_count": created.MoisturizerCount,
+			"message":           fmt.Sprintf("Moisturized %d× on %s", created.MoisturizerCount, date),
+			"entry":             created,
+		}), false
+
+	case "create_routine_change":
+		var in store.RoutineChangeInput
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return "Invalid arguments: " + err.Error(), true
+		}
+		if strings.TrimSpace(in.StartedOn) == "" {
+			in.StartedOn = time.Now().UTC().Format("2006-01-02")
+		}
+		rc, err := s.store.CreateRoutineChange(ctx, user.ID, in)
+		if err != nil {
+			return "Failed to create routine change: " + err.Error(), true
+		}
+		return mustJSON(map[string]any{
+			"created":        true,
+			"routine_change": rc,
+		}), false
 
 	case "list_eczema_entries":
 		var args struct {
