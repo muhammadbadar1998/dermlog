@@ -16,7 +16,7 @@ The simplest way to run DermLog on Google Cloud is **Cloud Run + Litestream + Go
 
 | Item | Tier / Spec | Typical Cost |
 | --- | --- | --- |
-| Cloud Run (`max-instances=1`, `min-instances=0`) | 2M requests, 180k vCPU-sec, 360k GiB-sec/mo free | **\$0–\$1/mo** *(note: `--no-cpu-throttling` keeps Litestream syncing while active; low-traffic personal use stays tiny)* |
+| Cloud Run (`max-instances=1`, `min-instances=0`) | 2M requests, 180k vCPU-sec, 360k GiB-sec/mo free | **\$0/mo** *(uses request-based `--cpu-throttling` so idle time isn't billed; Litestream flushes cleanly on `SIGTERM`)* |
 | Google Cloud Storage (DB + photos) | 5 GB Standard storage/mo free (US regions) | **\$0/mo** |
 | HTTPS & `*.run.app` domain | Managed by Cloud Run | **\$0/mo** |
 | Google OAuth | Standard Google Sign-In | **\$0/mo** |

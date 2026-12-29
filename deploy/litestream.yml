@@ -4,6 +4,6 @@ dbs:
       - type: gcs
         bucket: ${LITESTREAM_GCS_BUCKET}
         path: litestream/dermlog.db
-        sync-interval: 1s
+        sync-interval: 5s
         snapshot-interval: 24h
         retention: 168h

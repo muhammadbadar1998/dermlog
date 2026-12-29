@@ -120,7 +120,7 @@ gcloud run deploy "$SERVICE_NAME" \
   --execution-environment=gen2 \
   --max-instances=1 \
   --min-instances=0 \
-  --no-cpu-throttling \
+  --cpu-throttling \
   --memory=512Mi \
   --cpu=1 \
   --allow-unauthenticated \
